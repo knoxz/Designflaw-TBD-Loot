@@ -6,6 +6,7 @@
 ## Version: 0.1.10
 ## X-License: MIT
 ## X-Website: https://github.com/knoxz/Designflaw-TBD-Loot
+## X-Curse-Project-ID: 1870177
 ## SavedVariables: TBDLootDB
 ## IconTexture: Interface\Icons\INV_Misc_Bag_10_Black
 
