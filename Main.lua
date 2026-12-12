@@ -77,6 +77,8 @@ SlashCmdList.TBDLOOT = function(msg)
         ns.Sync.Ping()
     elseif cmd == "prio" then
         printPrio(rest)
+    elseif cmd == "bench" then -- REQ-RAID-17
+        ns.UI.ToggleBench()
     elseif cmd == "scale" then -- REQ-UI-18: /tbd scale 80 (percent); no number resets to 100
         local pct = tonumber(rest) or 100
         ns.UI.SetScale(pct / 100)

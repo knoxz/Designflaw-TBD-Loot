@@ -57,6 +57,27 @@ T.add("REQ-RAID-08", "bench counts as attended; unbench undoes it", function()
     T.eq((Q.Attendance(w:state(), B, w.t)), 0)
 end)
 
+T.add("REQ-RAID-17", "members bench themselves while the raid runs", function()
+    local w = T.World()
+    T.Roster(w)
+    local X = "Xena Outsider"
+    local r = w:ev(T.OFFICER, "RAID_START")
+    local rid = Id(r.a, r.n)
+    T.eq(w:okay(w:ev(A, "BENCH", { raid = rid, player = A })), true)
+    T.eq((Q.Attendance(w:state(), A, w.t)), 1)
+    T.eq(w:verdict(w:ev(A, "BENCH", { raid = rid, player = B })).reason, "officer only")
+    T.eq(w:verdict(w:ev(X, "BENCH", { raid = rid, player = X })).reason, "not on roster")
+    T.eq(w:okay(w:ev(A, "UNBENCH", { raid = rid, player = A })), true)
+    T.eq((Q.Attendance(w:state(), A, w.t)), 0)
+    w:ev(A, "BENCH", { raid = rid, player = A })
+    w:ev(T.OFFICER, "ATTEND_SET", { raid = rid, player = A, present = false }) -- REQ-RAID-13 overrides it
+    T.eq((Q.Attendance(w:state(), A, w.t)), 0)
+    w:ev(T.OFFICER, "RAID_CLOSE", { raid = rid })
+    T.eq(w:verdict(w:ev(B, "BENCH", { raid = rid, player = B })).reason, "raid not running")
+    T.eq(w:verdict(w:ev(A, "UNBENCH", { raid = rid, player = A })).reason, "raid not running")
+    T.eq(w:okay(w:ev(T.OFFICER, "BENCH", { raid = rid, player = B })), true) -- staff: any time
+end)
+
 T.add("REQ-RAID-09", "attendance window of N weeks", function()
     local w = T.World()
     T.Roster(w, { windowWeeks = 4 })

@@ -257,12 +257,15 @@ K.ATTEND = {
     end,
 }
 
+-- REQ-RAID-08: staff bench anyone; REQ-RAID-17: a member benches themselves while the raid runs.
 local function benchApply(value)
     return function(S, ev)
-        if not isStaff(S, ev.a) then return "officer only" end
+        local self = ev.d.player == ev.a
+        if not isStaff(S, ev.a) and not self then return "officer only" end
         local raid = S.raids[ev.d.raid]
         if not raid then return "unknown raid" end
         if raid.deleted then return "raid deleted" end -- REQ-RAID-15
+        if not isStaff(S, ev.a) and S.activeRaid ~= raid.id then return "raid not running" end
         if value and not isMember(S, ev.d.player) then return "not on roster" end -- REQ-RAID-08
         raid.bench[ev.d.player] = value
     end

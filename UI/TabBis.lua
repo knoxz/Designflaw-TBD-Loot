@@ -24,9 +24,24 @@ local function tryAdd(f)
     end)
 end
 
+-- REQ-RAID-17: a member signs onto the running raid's bench, or leaves it. Also /tbd bench.
+function UI.ToggleBench()
+    local S, me = Store.State(), Env.Me()
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    if not raid then Env.Print(L.BENCH_NO_RAID) return end
+    if not me or not Q.IsMember(S, me) then Env.Print(L.NOT_MEMBER_BIS) return end
+    local on = raid.bench[me] == true
+    if Store.Author(on and "UNBENCH" or "BENCH", { raid = raid.id, player = me }) then
+        Env.Print(on and L.BENCH_LEFT or L.BENCH_JOINED)
+    end
+end
+
 local function build(f)
     f.title = UI.Heading(f, "")
     f.title:SetPoint("TOPLEFT", 0, 0)
+    f.bench = W.Button(f, L.BENCH_JOIN, 150, function() UI.ToggleBench() end)
+    f.bench:SetPoint("TOPRIGHT", 0, 2)
+    f.bench.tooltip = L.BENCH_TIP
 
     f.edit = W.Edit(f, 330, L.ADD_ITEM_HINT)
     f.edit:SetPoint("TOPLEFT", 0, -34)
@@ -87,6 +102,14 @@ local function refresh(f)
     f.add:SetEnabled(Store.ready and member and not locked and not full)
     if f.edit.SetEnabled then f.edit:SetEnabled(member and not locked and not full) end
     f.notice:SetText(not member and L.NOT_MEMBER_BIS or (locked and L.LIST_LOCKED or (full and L.LIST_FULL or "")))
+    local raid = locked and S.raids[S.activeRaid]
+    f.bench:SetShown(raid and member and true or false) -- REQ-RAID-17
+    if raid then
+        local on = raid.bench[me] == true
+        f.bench:SetLabel(on and L.BENCH_LEAVE or L.BENCH_JOIN)
+        f.bench:SetStyle(on and "button" or "primary")
+        f.bench:SetEnabled(Store.ready)
+    end
     local data = {}
     for _, id in ipairs(list) do
         local last = Q.LastRequest(S, me, id)

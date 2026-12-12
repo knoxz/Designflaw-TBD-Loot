@@ -48,7 +48,7 @@ Event id = `a .. "#" .. n`.
 | `WRONG_NEED` | `raid`, `item`, `player`, `allowed` | owner, officer | loot |
 | `RAID_CLOSE` | `raid` | owner, officer | raid |
 | `ATTEND` | `raid`, `players` (non-members are skipped) | anyone | raid |
-| `BENCH` / `UNBENCH` | `raid`, `player` | owner, officer | raid |
+| `BENCH` / `UNBENCH` | `raid`, `player` | owner, officer; a member for themselves while the raid runs (REQ-RAID-17) | raid |
 | `LOOT_RECEIVE` | `raid`, `item`, `player`, `seq`, `how` | anyone | items |
 | `LOOT_ASSIGN` | `raid`, `item`, `player`, `seq` | owner, officer | items |
 | `TRADE` | `p1`, `p2`, `i1`, `i2` | p1 or p2 | items |

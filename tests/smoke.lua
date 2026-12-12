@@ -412,6 +412,21 @@ assert(G.TBDLootDB.dev.api["C_Item.GetItemInfo"] == "function" and G.TBDLootDB.d
 assert(ns.Loot.CanMasterLoot() == false, "no master loot with group loot")
 G.SlashCmdList.TBDLOOT("prio 19019")
 G.SlashCmdList.TBDLOOT("selftest")
+-- REQ-RAID-17: a member signs onto the running raid's bench from My BiS, and leaves it with /tbd bench
+do
+    local BS = ns.Store.State()
+    assert(ns.Query.IsMember(BS, ns.Env.Me()), "player is a member")
+    ns.UI.Show("bis")
+    local bb = ns.UI.pages.bis.frame.bench
+    assert(bb.shown, "bench button shown while a raid runs")
+    assert(bb.text:GetText() == ns.L.BENCH_JOIN, "bench label")
+    click(bb)
+    assert(ns.Store.State().raids[BS.activeRaid].bench[ns.Env.Me()] == true, "self-benched")
+    ns.UI.Show("bis")
+    assert(bb.text:GetText() == ns.L.BENCH_LEAVE, "leave label")
+    G.SlashCmdList.TBDLOOT("bench")
+    assert(ns.Store.State().raids[BS.activeRaid].bench[ns.Env.Me()] == nil, "left bench")
+end
 -- loot inside the raid (REQ-LOOT-*): free roll-off with the popup, through the Loot tab
 local LS = ns.Store.State()
 local lraid = LS.raids[LS.activeRaid]
