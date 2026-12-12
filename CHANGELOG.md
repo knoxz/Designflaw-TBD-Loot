@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0 (2026-12-13)
+
+First full release.
+
+- Players can put themselves on the bench while a raid is running: "Sign onto bench" in the top right of My BiS, or
+  `/tbd bench`. It works at any time during the raid, in the group or not, but only for roster members. Bench counts
+  as attended. Use the same button (now "Leave bench") or `/tbd bench` again to leave the bench while the raid runs.
+  Officers can still correct a player's attendance afterwards.
+- Everyone should update: older versions don't accept self-bench entries and will show a sync mismatch.
+
 ## 0.1.13-beta (2026-12-12)
 
 - Officers and the owner now see exact sync numbers when hovering the footer sync line and in Manage → Sync: your own
