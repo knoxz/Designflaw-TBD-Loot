@@ -1,0 +1,78 @@
+local _, ns = ...
+local T, Q, Id = ns.T, ns.Query, ns.Log.Id
+
+local A, B = "Anna Alpha", "Bert Beta"
+
+T.add("REQ-RAID-01 REQ-RAID-02", "start and close by staff only", function()
+    local w = T.World()
+    T.Roster(w)
+    T.eq(w:okay(w:ev(A, "RAID_START")), false)
+    local r = w:ev(T.OFFICER, "RAID_START")
+    T.eq(w:okay(r), true)
+    T.eq(w:state().activeRaid, Id(r.a, r.n))
+    T.eq(w:verdict(w:ev(T.OWNER, "RAID_START")).reason, "raid running")
+    T.eq(w:okay(w:ev(A, "RAID_CLOSE", { raid = Id(r.a, r.n) })), false)
+    T.eq(w:okay(w:ev(T.OWNER, "RAID_CLOSE", { raid = "nope#1" })), false)
+    T.eq(w:okay(w:ev(T.OWNER, "RAID_CLOSE", { raid = Id(r.a, r.n) })), true)
+    T.eq(w:okay(w:ev(T.OWNER, "RAID_CLOSE", { raid = Id(r.a, r.n) })), false)
+    T.eq(w:state().activeRaid, nil)
+end)
+
+T.add("REQ-RAID-03 REQ-RAID-07", "duplicate attendance counts once", function()
+    local w = T.World()
+    T.Roster(w)
+    local r = w:ev(T.OFFICER, "RAID_START")
+    local rid = Id(r.a, r.n)
+    w:ev(A, "ATTEND", { raid = rid, players = { A } })
+    w:ev(T.OFFICER, "ATTEND", { raid = rid, players = { A, B } })
+    w:ev(B, "ATTEND", { raid = rid, players = { B } })
+    local s = w:state()
+    T.same(Q.RaidAttendees(s.raids[rid])[2], { player = B, present = true, auto = true, bench = false })
+    T.eq(#Q.RaidAttendees(s.raids[rid]), 2)
+    local att, total = Q.Attendance(s, A, w.t)
+    T.eq(att, 1); T.eq(total, 1)
+end)
+
+T.add("REQ-RAID-04", "attendance only near the raid's time", function()
+    local w = T.World()
+    T.Roster(w)
+    local r = w:ev(T.OFFICER, "RAID_START", nil, 10000000)
+    local rid = Id(r.a, r.n)
+    T.eq(w:okay(w:ev(A, "ATTEND", { raid = rid, players = { A } }, 10000000 + 3 * 3600)), true)
+    w:ev(T.OFFICER, "RAID_CLOSE", { raid = rid }, 10000000 + 4 * 3600)
+    T.eq(w:okay(w:ev(B, "ATTEND", { raid = rid, players = { B } }, 10000000 + 4 * 3600 + 1800)), true)
+    T.eq(w:verdict(w:ev(B, "ATTEND", { raid = rid, players = { B } }, 10000000 + 6 * 3600)).reason, "outside raid time")
+    T.eq(w:verdict(w:ev(B, "ATTEND", { raid = "x#1", players = { B } })).reason, "unknown raid")
+end)
+
+T.add("REQ-RAID-08", "bench counts as attended; unbench undoes it", function()
+    local w = T.World()
+    T.Roster(w)
+    local r = w:ev(T.OFFICER, "RAID_START")
+    local rid = Id(r.a, r.n)
+    T.eq(w:okay(w:ev(A, "BENCH", { raid = rid, player = B })), false)
+    w:ev(T.OFFICER, "BENCH", { raid = rid, player = B })
+    T.eq((Q.Attendance(w:state(), B, w.t)), 1)
+    w:ev(T.OFFICER, "UNBENCH", { raid = rid, player = B })
+    T.eq((Q.Attendance(w:state(), B, w.t)), 0)
+end)
+
+T.add("REQ-RAID-09", "attendance window of N weeks", function()
+    local w = T.World()
+    T.Roster(w, { windowWeeks = 4 })
+    local t0 = 20000000
+    -- 6 weekly raids; A attends all but the first two
+    for i = 0, 5 do
+        local r = w:ev(T.OFFICER, "RAID_START", nil, t0 + i * ns.WEEK)
+        if i >= 2 then w:ev(A, "ATTEND", { raid = Id(r.a, r.n), players = { A } }, t0 + i * ns.WEEK + 60) end
+        w:ev(T.OFFICER, "RAID_CLOSE", { raid = Id(r.a, r.n) }, t0 + i * ns.WEEK + 3600)
+    end
+    local now = t0 + 5 * ns.WEEK + 7200
+    local att, total = Q.Attendance(w:state(), A, now)
+    -- window [now - 4 weeks, now] holds raids 2..5
+    T.eq(total, 4); T.eq(att, 4)
+    local att2, total2 = Q.Attendance(w:state(), B, now)
+    T.eq(att2, 0); T.eq(total2, 4)
+    local s = ns.Replay.Run({})
+    T.same({ Q.Attendance(s, A, now) }, { 0, 0 })
+end)

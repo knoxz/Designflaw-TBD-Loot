@@ -1,0 +1,10 @@
+package-as: TBD Loot
+
+enable-nolib-creation: no
+
+ignore:
+  - README.md
+  - specs
+  - tests/run.py
+  - tests/run.lua
+  - tests/smoke.lua

@@ -1,0 +1,61 @@
+# Event log, ordering, replay (REQ-LOG)
+
+## Event format
+
+```
+{ a = author ("First Last"), n = author counter (1, 2, ...), l = Lamport clock, t = author's server time (unix s),
+  p = hash of the author's event n-1 ("" for n = 1), k = kind, d = data table, h = hash of all fields above }
+```
+
+Event id = `a .. "#" .. n`.
+
+| ID | Requirement | Verified |
+| --- | --- | --- |
+| REQ-LOG-01 | The log is append-only: an event, once stored, is never edited or deleted. Corrections are new events. | T |
+| REQ-LOG-02 | A new local event gets `n` = highest own counter known + 1 and `l` = highest Lamport known + 1. | T |
+| REQ-LOG-03 | Every received event raises the local Lamport clock to at least its `l`. | T |
+| REQ-LOG-04 | Global order is (l, a, n) ascending; byte order compares authors. | T |
+| REQ-LOG-05 | `h` is a deterministic hash of a canonical encoding of (a, n, l, t, p, k, d): table keys sorted, types tagged. Same event gives the same hash on every client. | T |
+| REQ-LOG-06 | An incoming event whose `h` does not match its content is rejected and counted as tampered. | T |
+| REQ-LOG-07 | `p` must equal the stored hash of event n-1 of the same author. A mismatch is a **chain break** and is shown in the audit log. The event is still kept. | T |
+| REQ-LOG-08 | Two different events with the same id are a **fork**. Both are kept in the fork store; the one with the lower `h` (string order) is used for replay on every client. Forks are shown in the audit log. | T |
+| REQ-LOG-09 | A known event received again is ignored (idempotent). | T |
+| REQ-LOG-10 | State is a deterministic replay of the sorted log. Two clients with the same events get the same state, whatever order the events arrived in. | T |
+| REQ-LOG-11 | Each event's permissions are checked during replay against the state at that point. A denied event stays in the log with a verdict and the reason; it changes nothing. | T |
+| REQ-LOG-12 | Malformed events (wrong field types, unknown kind) are kept but get the verdict `invalid`. | T |
+| REQ-LOG-13 | The log checksum is a hash over all used event hashes in global order, plus the event count. | T |
+| REQ-LOG-14 | The hash needs no bit library: two polynomial hashes mod primes below 2^31, 16 hex characters. It detects accidents and casual edits, not a determined attacker. | T, R |
+| REQ-LOG-15 | The game layer may author events only after the first sync round after login (or 20 s without a reply), so a client that lost its SavedVariables does not reuse its own counters. | G |
+| REQ-LOG-16 | The log is stored per guild in `TBDLootDB.guilds[guildName]`; derived state is not stored. | R |
+
+## Event kinds
+
+| Kind | Data | Who may | Area |
+| --- | --- | --- | --- |
+| `ROSTER_CREATE` | `guild`, `settings?` | anyone, if no roster exists | roles |
+| `ROSTER_DELETE` | – | owner | roles |
+| `OFFICER_ADD` / `OFFICER_REMOVE` | `player` | owner | roles |
+| `OWNER_TRANSFER` | `to` | owner, `to` must be an officer | roles |
+| `SETTING` | `key`, `value` | owner, officer | roles |
+| `BIS_ADD` | `item` | self (own list) | bis |
+| `BIS_REMOVE_REQ` | `item` | self (own list) | bis |
+| `BIS_REMOVE_OK` | `req` (event id of the request) | owner, officer, not the requester | bis |
+| `BIS_REMOVE_CANCEL` | `req` (event id of the request) | the requester | bis |
+| `BIS_REMOVE_DECLINE` | `req` (event id of the request) | owner, officer, not the requester | bis |
+| `RAID_START` | `mode?` (`gate`/`collect`), `lead?` (raid id = this event's id) | owner, officer | raid |
+| `RAID_MODE` | `raid`, `mode`, `lead` | owner, officer; running raid | loot |
+| `ROLL_RESULT` | `raid`, `item`, `kind`, `allowed?`, `rolls`, `winner?` | owner, officer | loot |
+| `WRONG_NEED` | `raid`, `item`, `player`, `allowed` | owner, officer | loot |
+| `RAID_CLOSE` | `raid` | owner, officer | raid |
+| `ATTEND` | `raid`, `players` (non-members are skipped) | anyone | raid |
+| `BENCH` / `UNBENCH` | `raid`, `player` | owner, officer | raid |
+| `LOOT_RECEIVE` | `raid`, `item`, `player`, `seq`, `how` | anyone | items |
+| `LOOT_ASSIGN` | `raid`, `item`, `player`, `seq` | owner, officer | items |
+| `TRADE` | `p1`, `p2`, `i1`, `i2` | p1 or p2 | items |
+| `PHASE_START` | `name` | owner, officer | items |
+| `ATTEND_SET` | `raid`, `player`, `present` (bool) | owner, officer | raid |
+| `LOOT_FIX` | `key` (copy key), `player?` | owner, officer | items |
+| `LOOT_ADD` | `raid`, `item`, `player` | owner, officer | items |
+| `RAID_DELETE` / `RAID_RESTORE` | `raid` | owner, officer | raid |
+| `MEMBER_ADD` | `players` (1–40 names) | owner, officer | roles |
+| `MEMBER_REMOVE` | `player` | owner, officer | roles |

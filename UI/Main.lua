@@ -1,0 +1,416 @@
+-- Main window: header, left navigation, pages, footer status (REQ-UI-01).
+local _, ns = ...
+local Theme, W, Env, Store, L = ns.Theme, ns.W, ns.Env, ns.Store, ns.L
+
+local UI = { pages = {}, order = {} }
+ns.UI = UI
+
+UI.Confirm = W.Confirm
+
+-- Pages register themselves: UI.Register(key, label, build(frame), refresh(frame), visible())
+-- visible: optional; a page whose visible() is false has no nav button and can't be shown (REQ-UI-17).
+function UI.Register(key, label, build, refresh, visible)
+    UI.pages[key] = { key = key, label = label, build = build, refresh = refresh, visible = visible }
+    UI.order[#UI.order + 1] = key
+end
+
+local frame, current
+
+local function visible(key)
+    local page = UI.pages[key]
+    return page ~= nil and (not page.visible or page.visible())
+end
+UI.Visible = visible
+
+-- stack the nav buttons of the visible pages without gaps
+local function layoutNav()
+    local i = 0
+    for _, key in ipairs(UI.order) do
+        local b = frame.nav[key]
+        local shown = visible(key)
+        b:SetShown(shown)
+        if shown then
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", 0, -12 - i * 36)
+            i = i + 1
+        end
+    end
+end
+
+local function navButton(parent, page, index)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(150, 34)
+    b.fill = W.Fill(b, "accent", 0, "ARTWORK")
+    b.bar = b:CreateTexture(nil, "OVERLAY")
+    b.bar:SetPoint("TOPLEFT")
+    b.bar:SetPoint("BOTTOMLEFT")
+    b.bar:SetWidth(3)
+    Theme.Fade(b.bar, "accent2", "VERTICAL", 1, 1)
+    b.glow = b:CreateTexture(nil, "ARTWORK")
+    b.glow:SetAllPoints()
+    Theme.Fade(b.glow, "accent", "HORIZONTAL", 0.22, 0)
+    b.text = W.Text(b, 13, "dim")
+    b.text:SetPoint("LEFT", 18, 0)
+    b.text:SetText(page.label)
+    b:SetScript("OnEnter", function(self) if current ~= page.key then self.text:SetTextColor(1, 1, 1) end end)
+    b:SetScript("OnLeave", function(self) if current ~= page.key then self.text:SetTextColor(unpack(Theme.C.dim)) end end)
+    b:SetScript("OnClick", function() UI.Show(page.key) end)
+    function b:SetActive(active)
+        self.bar:SetShown(active)
+        self.glow:SetShown(active)
+        self.text:SetTextColor(unpack(active and Theme.C.title or Theme.C.dim))
+    end
+    return b
+end
+
+local function build()
+    frame = CreateFrame("Frame", "TBDLootFrame", UIParent)
+    frame:SetSize(860, 540)
+    frame:SetScale(Store.DB().ui.scale or 1) -- REQ-UI-18; before the position, whose offsets are in scaled units
+    local pos = Store.DB().ui.pos
+    if pos then
+        frame:SetPoint(pos[1], UIParent, pos[1], pos[2], pos[3])
+    else
+        frame:SetPoint("CENTER")
+    end
+    frame:SetFrameStrata("HIGH")
+    frame:SetClampedToScreen(true)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, _, x, y = self:GetPoint()
+        Store.DB().ui.pos = { p, x, y }
+    end)
+    tinsert(UISpecialFrames, "TBDLootFrame")
+
+    W.Fill(frame, "frame", 1)
+    W.Border(frame, "border")
+    -- violet glows in two corners
+    -- soft violet light from the top and a magenta hint from the bottom; both fade out, no hard edges
+    local g1 = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    g1:SetPoint("TOPLEFT", 1, -47)
+    g1:SetPoint("TOPRIGHT", -1, -47)
+    g1:SetHeight(220)
+    Theme.Fade(g1, "accent", "VERTICAL", 0, 0.06)
+    local g2 = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    g2:SetPoint("BOTTOMLEFT", 1, 1)
+    g2:SetPoint("BOTTOMRIGHT", -1, 1)
+    g2:SetHeight(160)
+    Theme.Fade(g2, "accent2", "VERTICAL", 0.04, 0)
+
+    -- header
+    local header = CreateFrame("Frame", nil, frame)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(46)
+    W.Fill(header, "header", 1)
+    local line = header:CreateTexture(nil, "BORDER")
+    line:SetPoint("BOTTOMLEFT")
+    line:SetPoint("BOTTOMRIGHT")
+    line:SetHeight(1)
+    Theme.Fade(line, "accent", "HORIZONTAL", 0.9, 0.05)
+    local logo = W.Text(header, 18, "title")
+    logo:SetPoint("LEFT", 18, 0)
+    logo:SetText("TBD " .. Theme.Color("accent", "Loot"))
+    frame.subtitle = W.Text(header, 12, "dim")
+    frame.subtitle:SetPoint("LEFT", logo, "RIGHT", 14, -1)
+    frame.chip = W.Text(header, 12, "accent2", "RIGHT")
+    frame.chip:SetPoint("RIGHT", -52, 0)
+    local close = CreateFrame("Button", nil, header)
+    close:SetSize(28, 28)
+    close:SetPoint("RIGHT", -10, 0)
+    close.text = W.Text(close, 16, "dim", "CENTER")
+    close.text:SetPoint("CENTER")
+    close.text:SetText("×")
+    close:SetScript("OnEnter", function(self) self.text:SetTextColor(unpack(Theme.C.accent2)) end)
+    close:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(Theme.C.dim)) end)
+    close:SetScript("OnClick", function() frame:Hide() end)
+
+    -- sidebar
+    local side = CreateFrame("Frame", nil, frame)
+    side:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, 0)
+    side:SetPoint("BOTTOMLEFT", 1, 1)
+    side:SetWidth(150)
+    W.Fill(side, "sidebar", 1)
+    local sep = side:CreateTexture(nil, "BORDER")
+    sep:SetPoint("TOPRIGHT")
+    sep:SetPoint("BOTTOMRIGHT")
+    sep:SetWidth(1)
+    Theme.Paint(sep, "borderDim")
+    frame.nav = {}
+    for i, key in ipairs(UI.order) do frame.nav[key] = navButton(side, UI.pages[key], i) end
+    frame.version = W.Text(side, 10, "dim")
+    frame.version:SetPoint("BOTTOMLEFT", 12, 10)
+    frame.version:SetText("v" .. ns.VERSION)
+
+    -- footer
+    local footer = CreateFrame("Frame", nil, frame)
+    footer:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT", 0, 0)
+    footer:SetPoint("BOTTOMRIGHT", -1, 1)
+    footer:SetHeight(24)
+    W.Fill(footer, "header", 1)
+    frame.status = W.Text(footer, 11, "dim")
+    frame.status:SetPoint("LEFT", 12, 0)
+
+    UI.ScaleGrip(frame)
+
+    -- page host
+    local host = CreateFrame("Frame", nil, frame)
+    host:SetPoint("TOPLEFT", side, "TOPRIGHT", 16, -14)
+    host:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -16, 10)
+    frame.host = host
+    for _, key in ipairs(UI.order) do
+        local page = UI.pages[key]
+        local f = CreateFrame("Frame", nil, host)
+        f:SetAllPoints()
+        f:Hide()
+        page.frame = f
+        page.build(f)
+    end
+    frame:SetScript("OnShow", function() UI.Refresh() end)
+end
+
+-- Scale grip (REQ-UI-18) ------------------------------------------------
+local MIN_SCALE, MAX_SCALE = 0.6, 1.5
+
+-- the frame's top-left corner in UIParent units
+local function topLeft(f)
+    local s = f:GetScale()
+    return f:GetLeft() * s, f:GetTop() * s
+end
+
+-- keep the top-left corner where it is and store the position in the frame's own (scaled) units
+local function place(f, left, top, scale)
+    f:SetScale(scale)
+    f:ClearAllPoints()
+    local x, y = left / scale, (top - UIParent:GetHeight()) / scale
+    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x, y)
+    local ui = Store.DB().ui
+    ui.scale, ui.pos = scale, { "TOPLEFT", x, y }
+end
+
+function UI.SetScale(scale)
+    if not frame then build() end
+    scale = math.max(MIN_SCALE, math.min(MAX_SCALE, scale))
+    local left, top = topLeft(frame)
+    place(frame, left, top, scale)
+end
+
+function UI.ScaleGrip(f)
+    local g = CreateFrame("Button", nil, f)
+    g:SetSize(16, 16)
+    g:SetPoint("BOTTOMRIGHT", -2, 2)
+    g:SetFrameLevel(f:GetFrameLevel() + 20)
+    g:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    g:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    g:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    g:RegisterForClicks("RightButtonUp")
+    g:SetScript("OnClick", function() UI.SetScale(1) end)
+    g:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.SCALE_TITLE:format(math.floor(f:GetScale() * 100 + 0.5)), 1, 1, 1)
+        GameTooltip:AddLine(L.SCALE_TIP, 0.8, 0.8, 0.9, true)
+        GameTooltip:Show()
+    end)
+    g:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    g:SetScript("OnMouseDown", function(self, button)
+        if button ~= "LeftButton" then return end
+        local left, top = topLeft(f)
+        local w, h = f:GetWidth(), f:GetHeight()
+        self:SetScript("OnUpdate", function()
+            local ui = UIParent:GetEffectiveScale()
+            local cx, cy = GetCursorPosition()
+            cx, cy = cx / ui, cy / ui
+            -- the larger of the two drag directions decides, so the window follows the cursor
+            local scale = math.max((cx - left) / w, (top - cy) / h)
+            place(f, left, top, math.max(MIN_SCALE, math.min(MAX_SCALE, scale)))
+        end)
+    end)
+    g:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    g:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+    f.grip = g
+    return g
+end
+
+function UI.Show(key)
+    if not frame then build() end
+    key = key or current or "bis"
+    if not visible(key) then key = "bis" end
+    current = key
+    for k, page in pairs(UI.pages) do
+        page.frame:SetShown(k == key)
+        frame.nav[k]:SetActive(k == key)
+    end
+    frame:Show()
+    UI.Refresh()
+end
+
+function UI.Toggle()
+    if frame and frame:IsShown() then frame:Hide() else UI.Show() end
+end
+
+function UI.IsShown() return frame and frame:IsShown() end
+
+function UI.Refresh()
+    if not frame or not frame:IsShown() then return end
+    local S = Store.State()
+    local guild = Store.Guild()
+    frame.subtitle:SetText(guild and ("<" .. guild .. ">") or L.NO_GUILD)
+    local chip = S.activeRaid and ("» " .. L.TAB_RAID) or ""
+    if Store.TestMode() then chip = Theme.Color("warn", L.TEST_MODE) .. (chip ~= "" and ("  " .. chip) or "") end -- REQ-TEST-04
+    frame.chip:SetText(chip)
+    local c, cnt = ns.Sync.Status()
+    local status = c and L.CHECKSUM:format(c, cnt) or ""
+    if not Store.ready then status = status .. "  ·  " .. Theme.Color("warn", L.WAITING_SYNC) end
+    frame.status:SetText(status)
+    layoutNav()
+    if current and not visible(current) then return UI.Show("bis") end -- lost staff rights (REQ-UI-17)
+    local page = UI.pages[current]
+    if page and page.refresh then page.refresh(page.frame) end
+end
+
+Env.On("TBD_STATE", UI.Refresh)
+Env.On("TBD_SYNC", UI.Refresh)
+Env.On("TBD_LOOT", UI.Refresh)
+Env.On("TBD_CLASSES", UI.Refresh)
+
+-- Shared bits for pages ------------------------------------------------
+
+function UI.Heading(parent, text)
+    local fs = W.Text(parent, 14, "title")
+    fs:SetText(text)
+    local line = parent:CreateTexture(nil, "ARTWORK")
+    line:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -5)
+    line:SetSize(220, 1)
+    Theme.Fade(line, "accent", "HORIZONTAL", 0.8, 0)
+    return fs
+end
+
+function UI.Time(t)
+    return t and date("%d.%m. %H:%M", t) or "-"
+end
+
+-- "Name" coloured by role
+-- A name in its class colour; unknown classes stay white (REQ-UI-19).
+function UI.Name(name)
+    if type(name) ~= "string" then return tostring(name) end
+    local hex = Env.ClassHex(Env.ClassOf(name))
+    return hex and ("|c" .. hex .. name .. "|r") or name
+end
+
+-- Several names, class-coloured, joined with ", "
+function UI.Names(list, sep)
+    local out = {}
+    for i, name in ipairs(list or {}) do out[i] = UI.Name(name) end
+    return table.concat(out, sep or ", ")
+end
+
+-- A name in its class colour; roles: add a dim "(Owner)" / "(Officer)" tag (Roster and Manage tabs).
+function UI.PlayerText(S, name, roles)
+    local text = UI.Name(name)
+    if roles then
+        if ns.Query.IsOwner(S, name) then
+            text = text .. " " .. Theme.Color("dim", "(" .. L.TAG_OWNER .. ")")
+        elseif ns.Query.IsStaff(S, name) then
+            text = text .. " " .. Theme.Color("dim", "(" .. L.TAG_OFFICER .. ")")
+        end
+    end
+    return text
+end
+
+-- REQ-UI-15: what prio numbers mean -------------------------------------
+
+local HEADER_TIPS = {
+    COL_ATTENDANCE = "TIP_COL_ATTENDANCE", COL_TIER = "TIP_COL_TIER", COL_RECEIVED = "TIP_COL_RECEIVED",
+    COL_PENALTY = "TIP_COL_PENALTY", COL_PRIO = "TIP_COL_PRIO", COL_LIST = "TIP_COL_LIST", -- REQ-UI-16
+}
+
+local function settings()
+    local S = Store.State()
+    return ns.Query.Setting(S, "windowWeeks"), ns.Query.Setting(S, "penaltyWeeks")
+end
+
+-- Legend line for tables that show prio.
+function UI.PrioLegend()
+    return L.PRIO_LEGEND:format((settings()))
+end
+
+-- A column label in a table header; columns that feed prio explain themselves on hover.
+function UI.ColumnHeader(header, key, x)
+    local t = W.Text(header, 11, "accent")
+    t:SetPoint("LEFT", x, 0)
+    t:SetText(L[key]:upper())
+    local tip = HEADER_TIPS[key]
+    if not tip then return t end
+    local hit = CreateFrame("Frame", nil, header)
+    hit:SetPoint("TOPLEFT", t, "TOPLEFT", -4, 5)
+    hit:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", 4, -5)
+    hit:EnableMouse(true)
+    hit:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(L[key], 1, 1, 1)
+        local window, per = settings()
+        GameTooltip:AddLine(L[tip]:format(key == "COL_PENALTY" and per or window), 0.8, 0.8, 0.9, true)
+        GameTooltip:Show()
+    end)
+    hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    t.hit = hit
+    return t
+end
+
+-- One player's prio, added up. info: Query.PlayerInfo or a Prio candidate.
+function UI.PrioTooltip(owner, info)
+    if not info then return end
+    local window, per = settings()
+    local text, accent = Theme.C.text, Theme.C.accent2
+    local function line(left, right)
+        GameTooltip:AddDoubleLine(left, right, text[1], text[2], text[3], accent[1], accent[2], accent[3])
+    end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(UI.Name(info.player), 1, 1, 1)
+    line(L.TIP_ATTENDANCE:format(info.pct, info.att, info.total, window), L.TIER_N:format(info.tier))
+    line(L.TIP_RECEIVED:format(info.received), "+" .. info.received)
+    line(L.TIP_PENALTY:format(info.weeks or 0, per), "+" .. info.penalty)
+    line(Theme.Color("title", L.COL_PRIO), Theme.Color("title", info.base or info.prio))
+    GameTooltip:AddLine(L.TIP_LOWEST, 0.6, 0.6, 0.7, true)
+    GameTooltip:Show()
+end
+
+-- Shown on a page while no roster exists, or to outsiders (REQ-UI-14); returns true if the page should stop drawing.
+-- outsiderOnly: pages that may draw without a roster (the log) block only outsiders.
+function UI.NoRoster(f, outsiderOnly)
+    local S = Store.State()
+    if not f.noRoster then
+        f.noRoster = CreateFrame("Frame", nil, f)
+        f.noRoster:SetAllPoints()
+        f.noRoster:SetFrameLevel(f:GetFrameLevel() + 20)
+        W.Fill(f.noRoster, "frame", 0.96)
+        local text = W.Text(f.noRoster, 14, "text", "CENTER")
+        text:SetPoint("CENTER", 0, 30)
+        f.noRoster.text = text
+        f.noRoster.button = W.Button(f.noRoster, L.CREATE_ROSTER, 160, function()
+            Store.CreateRoster() -- REQ-TEST-02: the real guild, test settings in test mode
+        end, "primary")
+        f.noRoster.button:SetPoint("TOP", text, "BOTTOM", 0, -16)
+    end
+    local guild = Store.Guild()
+    local outsider = Store.IsOutsider()
+    local mayCreate = Store.MayCreateRoster()
+    local show = outsider or (not S.roster and not outsiderOnly)
+    f.noRoster:SetShown(show)
+    if show then
+        if not guild then
+            f.noRoster.text:SetText(L.NO_GUILD)
+        elseif outsider or not mayCreate then
+            f.noRoster.text:SetText(L.NOT_ON_ROSTER:format(guild)) -- REQ-SYNC-13, -14
+        else
+            f.noRoster.text:SetText(L.NO_ROSTER)
+        end
+        f.noRoster.button:SetShown(guild ~= nil and not outsider and mayCreate)
+        f.noRoster.button:SetEnabled(Store.ready)
+    end
+    return show
+end

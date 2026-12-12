@@ -1,0 +1,215 @@
+-- Manage tab, formerly "Raid" (REQ-UI-05, shown to staff only: REQ-UI-17): raid start/close, bench, removal approvals, phase, settings, sync status.
+local _, ns = ...
+local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI
+
+local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "minGuild", "minQuality", "rollSeconds" }
+
+local function build(f)
+    local scroll = W.Scroll(f)
+    scroll:SetAllPoints()
+    local c = scroll.content
+    f.scroll = scroll
+    local y = 0
+    local function at(widget, x, dy)
+        widget:SetPoint("TOPLEFT", c, "TOPLEFT", x or 0, -(y + (dy or 0)))
+    end
+
+    -- raid
+    local h = UI.Heading(c, L.TAB_RAID); at(h); y = y + 26
+    f.raidStatus = W.Text(c, 12, "text"); at(f.raidStatus); y = y + 22
+    f.start = W.Button(c, L.START_RAID, 130, ns.Raid.Start, "primary"); at(f.start)
+    f.close = W.Button(c, L.CLOSE_RAID, 130, ns.Raid.Close); at(f.close, 138)
+    y = y + 34
+    -- group-loot mode and loot officer (REQ-LOOT-03): chosen before the start, changeable while it runs
+    f.mode = W.Button(c, "", 230, function()
+        local ui = Store.DB().ui
+        ui.lootMode = (ns.Raid.LootMode() == "collect") and "gate" or "collect"
+        UI.Refresh()
+    end); at(f.mode)
+    f.lead = W.Edit(c, 150, L.LOOT_OFFICER); at(f.lead, 238)
+    W.Suggest(f.lead, function() return ns.Raid.StaffNames() end)
+    f.setMode = W.Button(c, L.SET, 70, function()
+        local p = Env.ResolveName(f.lead:GetText())
+        Store.DB().ui.lootLead = p
+        local S = Store.State()
+        if S.activeRaid then
+            Store.Author("RAID_MODE", { raid = S.activeRaid, mode = ns.Raid.LootMode(), lead = p or Env.Me() })
+        end
+        UI.Refresh()
+    end); at(f.setMode, 396)
+    y = y + 30
+    f.modeInfo = W.Text(c, 11, "dim"); at(f.modeInfo); f.modeInfo:SetWidth(620); f.modeInfo:SetWordWrap(true)
+    y = y + 30
+    f.benchName = W.Edit(c, 190, L.PLAYER_NAME); at(f.benchName)
+    W.Suggest(f.benchName, function() return Q.Raiders(Store.State()) end) -- only members can be benched
+    f.bench = W.Button(c, L.BENCH, 110, function()
+        local p = Env.ResolveName(f.benchName:GetText())
+        local S = Store.State()
+        if p and S.activeRaid then Store.Author("BENCH", { raid = S.activeRaid, player = p }) end
+    end); at(f.bench, 198)
+    f.unbench = W.Button(c, L.UNBENCH, 130, function()
+        local p = Env.ResolveName(f.benchName:GetText())
+        local S = Store.State()
+        if p and S.activeRaid then Store.Author("UNBENCH", { raid = S.activeRaid, player = p }) end
+    end); at(f.unbench, 314)
+    y = y + 30
+    f.benched = W.Text(c, 11, "dim"); at(f.benched); f.benched:SetWidth(620); y = y + 30
+
+    -- removal requests
+    h = UI.Heading(c, L.PENDING_REMOVALS); at(h); y = y + 26
+    f.requests = {}
+    f.requestsTop = y
+    for i = 1, 6 do
+        local row = CreateFrame("Frame", nil, c)
+        row:SetSize(620, 26)
+        at(row)
+        row.text = W.Text(row, 12, "text")
+        row.text:SetPoint("LEFT")
+        row.approve = W.Button(row, L.APPROVE, 100, function(self)
+            Store.Author(self.own and "BIS_REMOVE_CANCEL" or "BIS_REMOVE_OK", { req = self.req })
+        end, "primary")
+        row.approve:SetPoint("RIGHT")
+        row.approve:SetHeight(22)
+        row.decline = W.Button(row, L.DECLINE, 100, function(self)
+            Store.Author("BIS_REMOVE_DECLINE", { req = self.req }) -- REQ-BIS-14
+        end, "danger")
+        row.decline:SetPoint("RIGHT", row.approve, "LEFT", -8, 0)
+        row.decline:SetHeight(22)
+        f.requests[i] = row
+        y = y + 28
+    end
+    f.noRequests = W.Text(c, 12, "dim"); f.noRequests:SetText("-")
+    f.noRequests:SetPoint("TOPLEFT", f.requests[1], "TOPLEFT", 0, -4)
+
+    -- everything below the requests moves up or down with their number (see refresh)
+    local lower = CreateFrame("Frame", nil, c)
+    lower:SetPoint("RIGHT", c, "RIGHT")
+    f.lower = lower
+    c = lower
+    y = 0
+
+    -- phase
+    h = UI.Heading(c, L.PHASE); at(h); y = y + 26
+    f.phase = W.Text(c, 12, "text"); at(f.phase); y = y + 22
+    f.phaseName = W.Edit(c, 190, L.PHASE_NAME); at(f.phaseName)
+    f.startPhase = W.Button(c, L.START_PHASE, 160, function()
+        local name = f.phaseName:GetText()
+        UI.Confirm(L.CONFIRM_PHASE, function()
+            Store.Author("PHASE_START", { name = name ~= "" and name or nil })
+            f.phaseName:SetText("")
+        end)
+    end, "danger"); at(f.startPhase, 198)
+    y = y + 40
+
+    -- settings
+    h = UI.Heading(c, L.SETTINGS); at(h); y = y + 26
+    f.settings = {}
+    for _, key in ipairs(SETTING_KEYS) do
+        local label = W.Text(c, 12, "text"); at(label, 0, 5); label:SetText(L["SET_" .. key])
+        local edit = W.Edit(c, 60, ""); at(edit, 240)
+        local set = W.Button(c, L.SET, 70, function()
+            local v = tonumber(edit:GetText())
+            if v then Store.Author("SETTING", { key = key, value = v }) end
+        end); at(set, 308)
+        f.settings[key] = { edit = edit, set = set }
+        y = y + 28
+    end
+    y = y + 10
+
+    -- sync
+    h = UI.Heading(c, L.SYNC); at(h); y = y + 26
+    f.checksum = W.Text(c, 12, "text"); at(f.checksum); y = y + 22
+    f.syncNow = W.Button(c, L.SYNC_NOW, 130, function()
+        ns.Sync.SendSummary()
+        ns.Sync.Ping()
+    end); at(f.syncNow); y = y + 32
+    f.peers = W.Text(c, 12, "text"); at(f.peers); f.peers:SetWidth(620); f.peers:SetWordWrap(true)
+    f.peers:SetJustifyV("TOP"); f.peers:SetHeight(200); y = y + 210
+
+    f.delete = W.Button(c, L.DELETE_ROSTER, 150, function()
+        UI.Confirm(L.CONFIRM_DELETE, function() Store.Author("ROSTER_DELETE") end)
+    end, "danger"); at(f.delete); y = y + 40
+    lower:SetHeight(y)
+    f.lowerHeight = y
+end
+
+local function refresh(f)
+    if UI.NoRoster(f) then return end
+    local S = Store.State()
+    local staff, owner, ready = Store.IsStaff(), Store.IsOwner(), Store.ready
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    if raid then
+        f.raidStatus:SetText(Theme.Color("good", "» ") .. L.RAID_RUNNING:format(UI.Time(raid.startT), UI.Name(raid.startedBy)))
+        local names = {}
+        for p in pairs(raid.bench) do names[#names + 1] = p end
+        table.sort(names)
+        local att = ns.U.Count(raid.attendees)
+        f.benched:SetText(L.COL_ATTENDANCE .. ": " .. att .. "    " .. L.BENCHED .. ": " .. (#names > 0 and UI.Names(names) or "-"))
+    else
+        f.raidStatus:SetText(Theme.Color("dim", L.NO_RAID))
+        f.benched:SetText("")
+    end
+    f.start:SetEnabled(staff and ready and not raid)
+    f.close:SetEnabled(staff and ready and raid ~= nil)
+    if raid and f.modeRaid ~= raid.id then -- a running raid: start from its mode and loot officer
+        f.modeRaid = raid.id
+        Store.DB().ui.lootMode, Store.DB().ui.lootLead = raid.mode, raid.lead
+    end
+    local mode = ns.Raid.LootMode()
+    f.mode:SetLabel(L.GL_MODE:format(mode == "collect" and L.MODE_COLLECT or L.MODE_GATE))
+    f.mode:SetEnabled(staff and ready)
+    if not f.lead:HasFocus() then f.lead:SetText(raid and raid.lead or ns.Raid.LootLead() or "") end
+    f.setMode:SetShown(raid ~= nil)
+    f.setMode:SetEnabled(staff and ready)
+    local now = raid and L.MODE_NOW:format(raid.mode == "collect" and L.MODE_COLLECT or L.MODE_GATE, UI.Name(raid.lead)) or L.MODE_BEFORE_START
+    f.modeInfo:SetText((mode == "collect" and L.MODE_COLLECT_INFO or L.MODE_GATE_INFO) .. "  " .. now)
+    for _, b in ipairs({ f.bench, f.unbench }) do b:SetEnabled(staff and ready and raid ~= nil) end
+
+    local reqs = Q.PendingRequests(S)
+    f.noRequests:SetShown(#reqs == 0)
+    local lowerTop = f.requestsTop + math.max(1, math.min(#reqs, #f.requests)) * 28 + 12
+    f.lower:ClearAllPoints()
+    f.lower:SetPoint("TOPLEFT", f.scroll.content, "TOPLEFT", 0, -lowerTop)
+    f.lower:SetPoint("RIGHT", f.scroll.content, "RIGHT")
+    f.scroll:SetContentHeight(lowerTop + f.lowerHeight)
+    for i, row in ipairs(f.requests) do
+        local r = reqs[i]
+        row:SetShown(r ~= nil)
+        if r then
+            row.text:SetText(UI.PlayerText(S, r.player, true) .. ": " .. W.ItemLink(r.item))
+            -- own request: cancel it (REQ-BIS-13); nobody approves their own (REQ-BIS-07)
+            local own = r.player == Env.Me()
+            row.approve.req, row.approve.own = r.id, own
+            row.approve.text:SetText(own and L.CANCEL_REQUEST_SHORT or L.APPROVE)
+            row.approve:SetEnabled(ready and (own or staff))
+            row.decline.req = r.id
+            row.decline:SetShown(staff and not own)
+            row.decline:SetEnabled(ready)
+        end
+    end
+
+    local phaseName = S.phase.name or (S.phase.n == 0 and "-" or "")
+    f.phase:SetText(L.PHASE_CURRENT:format(S.phase.n, phaseName) .. (S.phase.startT and ("  ·  " .. UI.Time(S.phase.startT)) or ""))
+    f.startPhase:SetEnabled(staff and ready and not raid)
+
+    for key, s in pairs(f.settings) do
+        if not s.edit:HasFocus() then s.edit:SetText(tostring(Q.Setting(S, key))) end
+        s.set:SetEnabled(staff and ready)
+    end
+
+    local c, cnt = ns.Sync.Status()
+    f.checksum:SetText(c and L.CHECKSUM:format(c, cnt) or "")
+    local lines = {}
+    local names = ns.U.Keys(ns.Sync.peers)
+    for _, name in ipairs(names) do
+        local p = ns.Sync.peers[name]
+        local match = p.c == c and Theme.Color("good", L.MATCH) or Theme.Color("bad", L.MISMATCH)
+        lines[#lines + 1] = ("%s  %s  %s  %s"):format(name, match, tostring(p.cnt or "?"), p.ver and ("v" .. p.ver) or "")
+    end
+    f.peers:SetText(#lines > 0 and (L.SYNC_REPLIES .. ":\n" .. table.concat(lines, "\n")) or "")
+    f.delete:SetShown(owner)
+    f.delete:SetEnabled(ready)
+end
+
+-- owner and officers only (REQ-UI-17)
+UI.Register("raid", L.TAB_MANAGE, build, refresh, function() return Store.IsStaff() end)

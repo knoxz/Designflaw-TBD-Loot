@@ -1,0 +1,69 @@
+## Interface: 16001
+## Title: TBD Loot
+## Notes: Guild BiS-list loot system with attendance-based priority, synced over the guild channel.
+## Notes-deDE: Gilden-Lootsystem mit BiS-Listen und Teilnahme-Priorität, abgeglichen über den Gildenkanal.
+## Author: Designflaw
+## Version: 0.1.10
+## X-License: MIT
+## X-Website: https://github.com/knoxz/TBD-Loot
+## SavedVariables: TBDLootDB
+## IconTexture: Interface\Icons\INV_Misc_Bag_10_Black
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
+Libs\AceComm-3.0\AceComm-3.0.xml
+Libs\AceSerializer-3.0\AceSerializer-3.0.xml
+Libs\LibDeflate\LibDeflate.lua
+
+Core\Init.lua
+Core\Codec.lua
+Core\Hash.lua
+Core\Names.lua
+Core\Rules.lua
+Core\Log.lua
+Core\Replay.lua
+Core\Query.lua
+Core\Prio.lua
+Core\LootRules.lua
+Core\SyncLogic.lua
+Core\Pattern.lua
+Locales\enUS.lua
+Locales\deDE.lua
+Core\Locale.lua
+
+tests\framework.lua
+tests\test_names.lua
+tests\test_log.lua
+tests\test_roles.lua
+tests\test_bis.lua
+tests\test_raid.lua
+tests\test_items.lua
+tests\test_prio.lua
+tests\test_sync.lua
+tests\test_locale.lua
+tests\test_pattern.lua
+tests\test_history.lua
+tests\test_loot.lua
+tests\test_testmode.lua
+
+Game\Env.lua
+Game\Store.lua
+Comm\Sync.lua
+Comm\RaidComm.lua
+Game\Raid.lua
+Game\Loot.lua
+Game\RollOff.lua
+Game\GroupLoot.lua
+Game\Trade.lua
+UI\Theme.lua
+UI\Widgets.lua
+UI\Main.lua
+UI\TabBis.lua
+UI\TabRoster.lua
+UI\TabLoot.lua
+UI\RollUI.lua
+UI\LootPanel.lua
+UI\TabRaids.lua
+UI\TabRaid.lua
+UI\TabLog.lua
+Main.lua

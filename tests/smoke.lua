@@ -1,0 +1,555 @@
+-- Offline smoke test: loads every addon file (not Libs) against a stubbed WoW API, fires login,
+-- opens every tab and drives a few actions. Catches runtime errors in our own code paths;
+-- it says nothing about real WoW API behaviour (that is what specs/ingame-checks.md is for).
+local ns = {}
+local now = 1765000000
+local frames = {}
+
+local function newObject(kind)
+    local o = { __kind = kind, scripts = {}, events = {}, shown = true, text = "", w = 100, h = 100, enabled = true }
+    local methods = {
+        SetScript = function(self, name, fn) self.scripts[name] = fn end,
+        GetScript = function(self, name) return self.scripts[name] end,
+        HookScript = function(self, name, fn)
+            local old = self.scripts[name]
+            self.scripts[name] = function(...) if old then old(...) end fn(...) end
+        end,
+        Show = function(self) self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end,
+        Hide = function(self) self.shown = false end,
+        SetShown = function(self, v) if v then self:Show() else self:Hide() end end,
+        IsShown = function(self) return self.shown end,
+        IsVisible = function(self) return self.shown end,
+        SetText = function(self, t) self.text = t == nil and "" or tostring(t) end,
+        GetText = function(self) return self.text end,
+        GetHeight = function(self) return self.h end,
+        GetWidth = function(self) return self.w end,
+        SetHeight = function(self, v) self.h = v end,
+        SetWidth = function(self, v) self.w = v end,
+        SetSize = function(self, w, h) self.w, self.h = w, h end,
+        GetVerticalScroll = function() return 0 end,
+        HasFocus = function() return false end,
+        IsEnabled = function(self) return self.enabled end,
+        SetEnabled = function(self, v) self.enabled = v and true or false end,
+        GetFrameLevel = function() return 1 end,
+        SetScale = function(self, v) self.scale = v end,
+        GetScale = function(self) return self.scale or 1 end,
+        GetEffectiveScale = function() return 1 end,
+        GetLeft = function() return 100 end,
+        GetTop = function() return 700 end,
+        GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end,
+        CreateTexture = function() return newObject("Texture") end,
+        CreateFontString = function() return newObject("FontString") end,
+        RegisterEvent = function(self, e) self.events[e] = true end,
+        IsItemEmpty = function() return false end,
+        ContinueOnItemLoad = function(self, fn) fn() end,
+        GetItemName = function() return "Item" end,
+        GetItemLink = function(self) return "|cffa335ee|Hitem:" .. (self.id or 1) .. "|h[Item]|h|r" end,
+        GetItemIcon = function() return 134400 end,
+    }
+    return setmetatable(o, { __index = function(_, k)
+        if methods[k] then return methods[k] end
+        if type(k) == "string" and k:match("^%u") then return function() end end -- WoW methods are capitalized
+        return nil
+    end })
+end
+
+local G = _G
+G.CreateFrame = function(kind, name)
+    local f = newObject(kind)
+    if name then G[name] = f end
+    frames[#frames + 1] = f
+    return f
+end
+G.UIParent = newObject("Frame")
+local cursor = { 0, 0 }
+G.GetCursorPosition = function() return cursor[1], cursor[2] end
+G.GameTooltip = newObject("GameTooltip")
+local tip = {}
+G.GameTooltip.SetOwner = function() tip = {} end
+G.GameTooltip.SetText = function(_, t) tip[#tip + 1] = tostring(t) end
+G.GameTooltip.AddLine = function(_, t) tip[#tip + 1] = tostring(t) end
+G.GameTooltip.AddDoubleLine = function(_, l, r) tip[#tip + 1] = tostring(l) .. " | " .. tostring(r) end
+G.DEFAULT_CHAT_FRAME = newObject("Frame")
+local printed = {}
+G.DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) printed[#printed + 1] = msg end
+G.GetBuildInfo = function() return "1.60.0", "1", "Dec 1 2026", 16001 end
+G.GetServerTime = function() return now end
+G.GetTime = function() return now end
+G.date = os.date
+G.GetRealmName = function() return "Classic Beta PvP 2" end
+G.GetLocale = function() return "deDE" end
+G.UnitName = function(unit)
+    if unit == "player" then return "Design", "Paws" end
+    return nil
+end
+G.IsInGuild = function() return true end
+G.GetGuildInfo = function() return "TBD" end
+G.GetNumGroupMembers = function() return 0 end
+G.IsInRaid = function() return false end
+G.IsInGroup = function() return false end
+G.InCombatLockdown = function() return false end
+-- the guild roster: me (mage) and an offline druid alt (REQ-UI-19: class from the 11th return)
+local guildRoster = { { "Design-Paws", "MAGE" }, { "Design-Frost", "DRUID" } }
+G.GetNumGuildMembers = function() return #guildRoster end
+G.GetGuildRosterInfo = function(i)
+    local m = guildRoster[i]
+    return m[1], "Rank", 1, 60, "Class", "Zone", "", "", false, 0, m[2]
+end
+G.UnitClass = function() return "Mage", "MAGE", 8 end
+G.RAID_CLASS_COLORS = {
+    MAGE = { r = 0.25, g = 0.78, b = 0.92, colorStr = "ff3fc7eb" },
+    DRUID = { r = 1, g = 0.49, b = 0.04 }, -- no colorStr: built from r, g, b
+}
+-- Like Forever (checked in game 2026-12-12): no GetItemInfo/GetItemIcon/GetLootMethod globals,
+-- C_Item links without colour codes.
+G.GetItemInfo, G.GetItemIcon, G.GetLootMethod = nil, nil, nil
+G.C_Item = {
+    GetItemInfo = function(id) return "Item " .. id, "|Hitem:" .. id .. "::::::::27:1482:::::::::|h[Item " .. id .. "]|h", 4 end,
+    GetItemIconByID = function() return 134400 end,
+    GetItemQualityByID = function() return 4 end,
+}
+G.C_PartyInfo = { GetLootMethod = function() return 3 end }
+G.Enum = { LootMethod = { Masterlooter = 2 } }
+G.ITEM_QUALITY_COLORS = { [4] = { hex = "|cffa335ee" } }
+G.Item = { CreateFromItemID = function(_, id) local o = newObject("Item"); o.id = id; return o end }
+G.C_Timer = { After = function(_, fn) fn() end, NewTicker = function() return {} end }
+G.C_GuildInfo = { GuildRoster = function() end }
+G.PlaySound = function() end
+G.SOUNDKIT = {}
+G.hooksecurefunc = function(t, name, fn)
+    if type(t) == "string" then return end
+    local old = t[name]
+    t[name] = function(...) local r = { old(...) }; fn(...); return unpack(r) end
+end
+G.UISpecialFrames = {}
+G.tinsert = table.insert
+G.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+G.geterrorhandler = function() return function(e) error(e, 0) end end
+G.STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
+G.LOOT_ITEM = "%s bekommt Beute: %s."
+G.LOOT_ITEM_MULTIPLE = "%s bekommt Beute: %sx%d."
+G.LOOT_ITEM_SELF = "Ihr erhaltet Beute: %s."
+G.LOOT_ITEM_SELF_MULTIPLE = "Ihr erhaltet Beute: %sx%d."
+G.LOOT_ROLL_WON = "%s gewinnt: %s"
+G.RANDOM_ROLL_RESULT = "%s würfelt. Ergebnis: %d (%d-%d)"
+G.ERR_TRADE_COMPLETE = "Handel abgeschlossen."
+G.GetNumLootItems = function() return 0 end
+-- loot inside the raid (specs/loot.md)
+G.LOOT_ROLL_NEED = "%s hat 'Bedarf' für %s ausgewählt"
+G.LOOT_ROLL_NEED_SELF = "Ihr habt 'Bedarf' für %s ausgewählt"
+G.LOOT_ROLL_GREED_SELF = "Ihr habt 'Gier' für %s ausgewählt"
+G.LOOT_ROLL_PASSED_SELF = "Ihr habt für %s gepasst"
+local rolled, lootRolls, confirmed, chat = {}, {}, {}, {}
+G.RandomRoll = function(low, high) rolled[#rolled + 1] = low .. "-" .. high end
+G.RollOnLoot = function(id, choice) lootRolls[id] = choice end
+G.ConfirmLootRoll = function(id, roll) confirmed[id] = roll end
+G.SendChatMessage = function(msg, ch) chat[#chat + 1] = ch .. ": " .. msg end
+G.UnitIsConnected = function() return true end
+local rollLinks = {}
+G.GetLootRollItemLink = function(id) return rollLinks[id] end
+G.GetLootRollItemInfo = function() return 134400, "Item", 1, 4, true, true end
+G.GetLootRollTimeLeft = function() return 60000 end
+G.SlashCmdList = {}
+G.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+
+local sent = {}
+local fakeLib = setmetatable({}, { __index = function() return function() return "x" end end })
+G.LibStub = function(name)
+    if name == "AceComm-3.0" then
+        return { Embed = function(_, t)
+            t.RegisterComm = function() end
+            t.SendCommMessage = function(_, prefix, text) sent[#sent + 1] = text end
+        end }
+    end
+    return fakeLib
+end
+
+local files = {}
+for line in io.lines("TBD Loot.toc") do
+    line = line:gsub("\r", "")
+    if line ~= "" and not line:match("^##") and not line:match("^Libs\\") then
+        files[#files + 1] = (line:gsub("\\", "/"))
+    end
+end
+for _, file in ipairs(files) do
+    local chunk, err = loadfile(file)
+    if not chunk then error("LOAD " .. err) end
+    chunk("TBD Loot", ns)
+end
+
+local function fire(event, ...)
+    for _, f in ipairs(frames) do
+        if f.events and f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+    end
+end
+
+fire("ADDON_LOADED", "TBD Loot")
+fire("PLAYER_LOGIN")
+assert(ns.Store.Guild() == "TBD", "guild selected")
+assert(ns.Env.Me() == "Design Paws", "name: " .. tostring(ns.Env.Me()))
+assert(ns.Store.ready, "ready after timers")
+
+for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
+G.SlashCmdList.TBDLOOT("")
+G.SlashCmdList.TBDLOOT("")
+
+-- create roster, add BiS item, start raid, loot, close, trade
+local function click(b) assert(b.enabled, "button enabled"); b.scripts.OnClick(b) end
+local Q = ns.Query
+local nav = G.TBDLootFrame.nav
+assert(not nav.raid.shown and not ns.UI.Visible("raid"), "no Manage tab without a roster (REQ-UI-17)")
+ns.UI.Show("raid")
+assert(ns.UI.pages.bis.frame.shown and not ns.UI.pages.raid.frame.shown, "hidden page falls back to My BiS")
+assert(ns.Store.Author("ROSTER_CREATE", { guild = "TBD" }))
+ns.UI.Show("bis")
+assert(nav.raid.shown, "owner sees Manage")
+-- REQ-UI-18: drag the grip to 120 %, right-click back to 100 %, /tbd scale 80
+do
+    local fr, grip = G.TBDLootFrame, G.TBDLootFrame.grip
+    grip.scripts.OnMouseDown(grip, "LeftButton")
+    cursor[1], cursor[2] = 100 + 860 * 1.2, 700 - 540 * 1.1
+    grip.scripts.OnUpdate(grip)
+    grip.scripts.OnMouseUp(grip)
+    assert(math.abs(fr:GetScale() - 1.2) < 0.001 and G.TBDLootDB.ui.scale == fr:GetScale(), "dragged to 120 %: " .. fr:GetScale())
+    assert(G.TBDLootDB.ui.pos[1] == "TOPLEFT", "position kept as top-left")
+    cursor[1] = 100 + 860 * 3
+    grip.scripts.OnMouseDown(grip, "LeftButton"); grip.scripts.OnUpdate(grip); grip.scripts.OnMouseUp(grip)
+    assert(fr:GetScale() == 1.5, "clamped to 150 %")
+    grip.scripts.OnEnter(grip)
+    assert(tip[1]:find("150", 1, true), "grip tooltip shows the size")
+    grip.scripts.OnClick(grip, "RightButton")
+    assert(fr:GetScale() == 1, "right-click resets")
+    G.SlashCmdList.TBDLOOT("scale 80")
+    assert(math.abs(fr:GetScale() - 0.8) < 0.001, "/tbd scale 80")
+    G.SlashCmdList.TBDLOOT("scale")
+    assert(fr:GetScale() == 1, "/tbd scale resets")
+end
+-- roster members (REQ-ROLE-10, REQ-RAID-14, REQ-UI-03, -13): not a member yet, so no list
+local denied = assert(ns.Store.Author("BIS_ADD", { item = 19019 }))
+assert(ns.Store.State().verdicts[ns.Log.Id(denied.a, denied.n)].reason == "not on roster", "non-member can't list")
+ns.UI.Show("bis")
+assert(ns.UI.pages.bis.frame.notice.text == ns.L.NOT_MEMBER_BIS and not ns.UI.pages.bis.frame.add.enabled, "bis notice")
+ns.UI.Show("roster")
+local ro = ns.UI.pages.roster.frame
+assert(ro.empty.shown and ro.bar.shown, "empty roster, staff bar")
+click(ro.fill) -- solo: adds me
+assert(Q.IsMember(ns.Store.State(), "Design Paws"), "filled from group")
+click(ro.fill)
+assert(printed[#printed]:find(ns.L.FILL_NOTHING, 1, true), "nothing new: " .. tostring(printed[#printed]))
+-- suggestions while typing, pick by click
+ro.name:SetText("design p"); ns.W.ShowSuggestions(ro.name)
+assert(G.TBDLootSuggest.shown and G.TBDLootSuggest.rows[1].name == "Design Paws", "suggestion shown")
+click(G.TBDLootSuggest.rows[1])
+assert(ro.name.text == "Design Paws" and not G.TBDLootSuggest.shown, "suggestion picked")
+ro.name:SetText("Bert Beta"); click(ro.addMember)
+-- prio explained (REQ-UI-15)
+ns.UI.Show("roster")
+assert(ro.legend.text:find("75 %", 1, true) and ro.legend.text:find("8", 1, true), "legend: " .. ro.legend.text)
+ro.heads.COL_TIER.hit.scripts.OnEnter(ro.heads.COL_TIER.hit)
+assert(tip[2] and tip[2]:find("75 %", 1, true), "tier header tip")
+ro.heads.COL_PENALTY.hit.scripts.OnEnter(ro.heads.COL_PENALTY.hit)
+assert(tip[2]:find("4", 1, true), "penalty header tip uses penaltyWeeks: " .. tip[2])
+ro.list.rows[1].scripts.OnEnter(ro.list.rows[1])
+assert(#tip == 6 and tip[2]:find(ns.L.TIER_N:format(3), 1, true), "row breakdown: " .. table.concat(tip, " / "))
+do -- REQ-UI-19: class colours, role tag, nesting
+    fire("GUILD_ROSTER_UPDATE")
+    assert(G.TBDLootDB.classes["Design Paws"] == "MAGE" and G.TBDLootDB.classes["Design Frost"] == "DRUID", "classes learnt")
+    assert(ns.UI.Name("Design Frost") == "|cffff7d0aDesign Frost|r", "druid orange: " .. ns.UI.Name("Design Frost"))
+    assert(ns.UI.Name("Nobody Known") == "Nobody Known", "unknown class stays white")
+    ns.UI.Show("roster")
+    local mine
+    for _, row in ipairs(ro.list.rows) do if row.player == "Design Paws" then mine = row.cells[1].text end end
+    assert(mine:find("|cff3fc7ebDesign Paws|r", 1, true) and mine:find("(" .. ns.L.TAG_OWNER .. ")", 1, true), "roster name: " .. mine)
+    assert(not ns.UI.PlayerText(ns.Store.State(), "Design Paws"):find(ns.L.TAG_OWNER, 1, true), "no tag outside Roster/Manage")
+    assert(ns.Theme.Color("warn", "a " .. ns.UI.Name("Design Frost") .. " b"):find("|r|c" .. ns.Theme.Hex("warn") .. " b", 1, true), "outer colour reopened")
+end
+ns.UI.Show("roster")
+assert(Q.IsMember(ns.Store.State(), "Bert Beta") and ro.list.rows[2].remove.shown, "added by name, remove button")
+assert(ns.Store.Author("BIS_ADD", { item = 19019 }))
+-- request removal and cancel it through the My BiS button (REQ-BIS-13)
+local function pending() return #ns.Query.PendingRequests(ns.Store.State()) end
+ns.UI.Show("bis")
+local bisRow = ns.UI.pages.bis.frame.list.rows[1]
+assert(bisRow.remove.text.text == ns.L.REQUEST_REMOVAL, "request label: " .. tostring(bisRow.remove.text.text))
+click(bisRow.remove)
+assert(pending() == 1, "request pending")
+ns.UI.Show("bis")
+assert(bisRow.remove.text.text == ns.L.CANCEL_REQUEST, "cancel label")
+click(bisRow.remove)
+assert(pending() == 0, "request cancelled")
+-- and again from the Raid tab, where the own request shows "Cancel"
+ns.UI.Show("bis"); click(bisRow.remove)
+ns.UI.Show("raid")
+local reqRow = ns.UI.pages.raid.frame.requests[1]
+assert(reqRow.approve.text.text == ns.L.CANCEL_REQUEST_SHORT, "raid tab cancel label")
+click(reqRow.approve)
+assert(pending() == 0, "request cancelled from raid tab")
+assert(ns.Query.OnList(ns.Store.State(), "Design Paws", 19019), "item stays listed")
+assert(not reqRow.decline.shown, "no decline on own request")
+-- a request from another player: the owner declines it in the Raid tab (REQ-BIS-14)
+local B = "Bert Beta"
+local other = ns.Log.New({ events = {}, forks = {}, tampered = {} })
+for _, ev in ipairs(ns.Store.Log():Sorted()) do other:Add(ev) end
+local e1 = other:Create(B, "BIS_ADD", { item = 19019 }, ns.Env.Now())
+local e2 = other:Create(B, "BIS_REMOVE_REQ", { item = 19019 }, ns.Env.Now())
+assert(ns.Store.Ingest({ e1, e2 }).new == 2, "foreign events ingested")
+assert(pending() == 1, "foreign request pending")
+ns.UI.Show("raid")
+assert(reqRow.approve.text.text == ns.L.APPROVE and reqRow.decline.shown, "approve and decline shown")
+click(reqRow.decline)
+local last = ns.Query.LastRequest(ns.Store.State(), B, 19019)
+assert(last.status == "declined" and last.by == "Design Paws", "declined by owner")
+assert(ns.Query.OnList(ns.Store.State(), B, 19019), "declined item stays listed")
+ns.Raid.Start()
+local S = ns.Store.State()
+assert(S.activeRaid, "raid started")
+fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: |cffa335ee|Hitem:19019::::|h[Thunderfury]|h|r.")
+S = ns.Store.State()
+assert(ns.Query.ReceivedCount(S, "Design Paws") == 1, "received via loot message")
+for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
+do -- REQ-UI-16: received icons carry a check badge and a tooltip line; open ones stay in full colour
+    ns.UI.Show("roster")
+    local got, open
+    for _, row in ipairs(ro.list.rows) do
+        if row.player == "Design Paws" and row.shown then
+            for _, b in ipairs(row.icons) do
+                if b.shown and b.item == 19019 then got = b elseif b.shown then open = b end
+            end
+        end
+    end
+    assert(got and got.check.shown and got.ring.shown and got.mark == true, "received icon marked")
+    got.scripts.OnEnter(got)
+    assert(tip[#tip]:find(ns.L.ICON_RECEIVED, 1, true), "received tooltip line")
+    if open then
+        assert(not open.check.shown and not open.ring.shown, "open icon unmarked")
+        open.scripts.OnEnter(open)
+        assert(tip[#tip]:find(ns.L.ICON_OPEN, 1, true), "open tooltip line")
+    end
+    ro.heads.COL_LIST.hit.scripts.OnEnter(ro.heads.COL_LIST.hit)
+    assert(tip[2] == ns.L.TIP_COL_LIST, "BiS list header tip")
+    ns.UI.Show("bis")
+    local bisIcon = ns.UI.pages.bis.frame.list.rows[1].icon
+    assert(bisIcon.mark ~= nil and bisIcon.check.shown == (bisIcon.mark == true), "My BiS icon marked")
+end
+assert(ns.W.ItemLink(19019):find("|cffa335ee", 1, true), "item link coloured: " .. ns.W.ItemLink(19019))
+assert(G.TBDLootDB.dev.api["C_Item.GetItemInfo"] == "function" and G.TBDLootDB.dev.api.GetItemInfo == "nil", "api probe")
+assert(ns.Loot.CanMasterLoot() == false, "no master loot with group loot")
+G.SlashCmdList.TBDLOOT("prio 19019")
+G.SlashCmdList.TBDLOOT("selftest")
+-- loot inside the raid (REQ-LOOT-*): free roll-off with the popup, through the Loot tab
+local LS = ns.Store.State()
+local lraid = LS.raids[LS.activeRaid]
+assert(lraid.mode == "gate" and lraid.lead == "Design Paws", "raid mode/lead: " .. tostring(lraid.mode))
+ns.LootTab.Show(30000)
+local lt = ns.UI.pages.loot.frame
+assert(lt.request.shown and lt.request.enabled, "request rolls shown during a raid")
+click(lt.request)
+assert(ns.RollOff.current and ns.RollOff.current.kind == "free", "free roll-off running")
+assert(printed[#printed]:find("Item 30000", 1, true), "announced (solo: printed): " .. tostring(printed[#printed]))
+assert(G.TBDLootRollPopup and G.TBDLootRollPopup.shown, "popup for me")
+click(G.TBDLootRollPopup.ms)
+assert(rolled[#rolled] == "1-100" and not G.TBDLootRollPopup.shown, "rolled MS from the popup")
+fire("CHAT_MSG_SYSTEM", "Design würfelt. Ergebnis: 77 (1-100)")
+fire("CHAT_MSG_SYSTEM", "Design würfelt. Ergebnis: 99 (1-100)") -- repeated: ignored
+ns.UI.Show("loot")
+assert(lt.stop.shown, "officer can end the roll-off")
+click(lt.stop)
+LS = ns.Store.State()
+local rr = LS.raids[LS.activeRaid].rolls[1]
+assert(rr and rr.winner == "Design Paws" and rr.rolls[1].r == 77, "ROLL_RESULT recorded")
+local saidWinner = false
+for _, m in ipairs(printed) do if m:find("Design Paws (77)", 1, true) then saidWinner = true end end
+assert(saidWinner, "winner announced")
+ns.UI.Show("loot")
+assert(#ns.RollOff.last.ignored == 1 and ns.RollOff.last.ignored[1].reason == "repeated", "ignored roll kept")
+-- group loot, prio gate: the loot officer's decision says Need is for Bert (REQ-LOOT-02, -30, -35)
+ns.GroupLoot.decisions[19020] = { d = { item = 19020, kind = "prio", allowed = { "Bert Beta" }, prio = 3 }, at = G.GetTime() }
+local nb = newObject("Button")
+nb.Disable = function(self) self.enabled = false end
+G.GroupLootFrame1 = newObject("Frame"); G.GroupLootFrame1.rollID = 5; G.GroupLootFrame1.NeedButton = nb
+rollLinks[5] = "|cffa335ee|Hitem:19020::::|h[Axe]|h|r"
+fire("START_LOOT_ROLL", 5, 60000)
+local bar = ns.RollUI.bars[5]
+assert(bar and bar.shown and not bar.need.enabled, "own bar, Need disabled")
+assert(not nb.enabled, "Blizzard Need button disabled")
+click(bar.greed)
+assert(lootRolls[5] == 2 and not ns.RollUI.bars[5], "greed through the bar")
+-- wrong Need seen by the loot officer (REQ-LOOT-33)
+fire("CHAT_MSG_LOOT", "Carl Gamma hat 'Bedarf' für |cffa335ee|Hitem:19020::::|h[Axe]|h|r ausgewählt")
+LS = ns.Store.State()
+local wn = LS.raids[LS.activeRaid].wrongNeeds[1]
+assert(wn and wn.player == "Carl Gamma" and wn.allowed[1] == "Bert Beta", "WRONG_NEED recorded")
+assert(printed[#printed]:find("Carl Gamma", 1, true), "wrong Need posted")
+fire("CHAT_MSG_LOOT", "Carl Gamma hat 'Bedarf' für |cffa335ee|Hitem:19020::::|h[Axe]|h|r ausgewählt")
+assert(#ns.Store.State().raids[LS.activeRaid].wrongNeeds == 1, "flagged once")
+-- collect mode: I am the loot officer, so I Need and confirm BoP (REQ-LOOT-31)
+ns.UI.Show("raid")
+local mf = ns.UI.pages.raid.frame
+click(mf.mode)
+assert(mf.mode.text.text:find(ns.L.MODE_COLLECT, 1, true), "mode toggled: " .. mf.mode.text.text)
+click(mf.setMode)
+assert(ns.Store.State().raids[LS.activeRaid].mode == "collect", "RAID_MODE applied")
+rollLinks[6] = "|cffa335ee|Hitem:19021::::|h[Ring]|h|r"
+fire("START_LOOT_ROLL", 6, 60000)
+assert(lootRolls[6] == 1, "loot officer needs in collect mode")
+fire("CONFIRM_LOOT_ROLL", 6, 1)
+assert(confirmed[6] == 1, "BoP confirmed for the addon's own roll")
+-- loot panel next to the loot window (REQ-LOOT-20)
+ns.Loot.slots[1] = { slot = 1, link = rollLinks[6], item = 19021 }
+ns.Env.Fire("TBD_LOOT")
+assert(G.TBDLootLootPanel and G.TBDLootLootPanel.shown and G.TBDLootLootPanel.rows[1].shown, "loot panel shown")
+click(G.TBDLootLootPanel.rows[1].details)
+assert(ns.UI.pages.loot.frame.shown, "details open the Loot tab")
+wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
+assert(not G.TBDLootLootPanel.shown, "panel hides with the loot window")
+for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
+ns.Raid.Close()
+assert(not ns.Store.State().activeRaid, "raid closed")
+-- without a raid: no roll requests, no gating (REQ-LOOT-04)
+ns.LootTab.Show(30000)
+assert(not lt.request.shown and lt.info.text == ns.L.RO_NO_RAID, "prio lookup only")
+rollLinks[7] = rollLinks[5]
+fire("START_LOOT_ROLL", 7, 60000)
+assert(not ns.GroupLoot.rolls[7] and lootRolls[7] == nil, "no group-loot action without a raid")
+
+-- Raids tab (REQ-UI-12): history and officer corrections after the raid
+ns.UI.Show("raids")
+local rf = ns.UI.pages.raids.frame
+local rid = ns.Store.State().raidList[1]
+assert(rf.selected == rid, "newest raid selected")
+assert(rf.list.rows[1].info.text == ns.L.RAID_COUNTS:format(0, 1), "raid row: " .. tostring(rf.list.rows[1].info.text))
+local lootRow = rf.loot[1]
+assert(lootRow.line1.text:find("Design Paws", 1, true), "receiver shown")
+assert(lootRow.line2.text:find("Bert Beta", 1, true), "wanted by shown: " .. lootRow.line2.text)
+-- add an attendee, then remove them again
+rf.attName:SetText("Bert Beta"); click(rf.attAdd)
+ns.UI.Show("raids")
+assert(ns.Query.Attended(ns.Store.State().raids[rid], "Bert Beta"), "attendee added")
+assert(rf.cells[1].toggle.text.text == ns.L.REMOVE and rf.cells[1].mark.text:find(ns.L.MARK_ADDED, 1, true), "added mark")
+click(rf.cells[1].toggle)
+ns.UI.Show("raids")
+assert(not ns.Query.Attended(ns.Store.State().raids[rid], "Bert Beta"), "attendee removed")
+assert(rf.cells[1].toggle.text.text == ns.L.ADD_BACK, "removed shows add back")
+-- change the receiver through the dialog
+click(lootRow.fix)
+assert(G.TBDLootConfirm and G.TBDLootConfirm.edit.text == "Design Paws", "dialog prefilled")
+G.TBDLootConfirm.edit:SetText("Bert Beta"); click(G.TBDLootConfirm.yes)
+assert(ns.Query.ReceivedCount(ns.Store.State(), "Bert Beta") == 1, "receiver changed")
+assert(ns.Query.ReceivedCount(ns.Store.State(), "Design Paws") == 0, "old receiver lost it")
+ns.UI.Show("raids")
+assert(lootRow.line2.text:find(ns.L.FIXED_BY:format(ns.UI.Name("Design Paws")), 1, true), "corrected mark")
+-- nobody
+click(lootRow.fix); G.TBDLootConfirm.edit:SetText(""); click(G.TBDLootConfirm.yes)
+assert(ns.Query.ReceivedCount(ns.Store.State(), "Bert Beta") == 0, "nobody received it")
+-- add a missed item
+rf.lootItem:SetText("12345"); rf.lootPlayer:SetText("Bert Beta"); click(rf.lootAdd)
+ns.UI.Show("raids")
+assert(#ns.Query.RaidLoot(ns.Store.State(), rid) == 2 and rf.loot[2]:IsShown() ~= false, "missed item added")
+local addedRow = rf.loot[1].icon.item == 12345 and rf.loot[1] or rf.loot[2]
+assert(addedRow.icon.item == 12345 and addedRow.line2.text:find(ns.L.WANTED_BY_NOBODY, 1, true), "no-list item marked")
+assert(addedRow.line2.text:find(ns.L.ADDED_BY:format(ns.UI.Name("Design Paws")), 1, true), "added-by mark")
+for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
+-- remove Bert from the roster in the Roster tab; then he can't be added to a raid any more
+ns.UI.Show("roster")
+local bertRow = ro.list.rows[1].player == "Bert Beta" and ro.list.rows[1] or ro.list.rows[2]
+click(bertRow.remove); click(G.TBDLootConfirm.yes)
+assert(not Q.IsMember(ns.Store.State(), "Bert Beta"), "member removed")
+assert(Q.List(ns.Store.State(), "Bert Beta")[1] == 19019, "removed member keeps the list")
+ns.UI.Show("raids")
+local before = ns.Store.Log():Count()
+rf.attName:SetText("Bert Beta"); click(rf.attAdd)
+assert(ns.Store.Log():Count() == before and printed[#printed]:find(ns.L.NOT_A_MEMBER:format("Bert Beta"), 1, true), "non-member not added")
+assert(rf.cells[1].toggle.text.text == ns.L.ADD_BACK and not rf.cells[1].toggle.enabled, "add back disabled for non-member")
+-- delete and restore the raid (REQ-RAID-15, -16, REQ-UI-12)
+ns.UI.Show("raids")
+local function received() return ns.Query.ReceivedCount(ns.Store.State(), "Design Paws") end
+local recBefore = received()
+assert(rf.delete.shown and rf.delete.text.text == ns.L.DELETE_RAID, "delete button")
+click(rf.delete); click(G.TBDLootConfirm.yes)
+assert(ns.Store.State().raids[rid].deleted, "raid deleted")
+ns.UI.Show("raids")
+assert(rf.selected == nil and rf.toggleDeleted.shown and rf.toggleDeleted.text.text == ns.L.SHOW_DELETED:format(1), "hidden, toggle shown")
+click(rf.toggleDeleted)
+ns.UI.Show("raids")
+assert(rf.list.rows[1].date.text:find(ns.L.DELETED, 1, true), "deleted row marked")
+assert(rf.delete.text.text == ns.L.RESTORE_RAID and not rf.attAdd.shown and not rf.lootAdd.shown, "restore, no corrections")
+click(rf.delete)
+assert(not ns.Store.State().raids[rid].deleted and received() == recBefore, "restored")
+ns.UI.Show("raids")
+click(rf.delete); click(G.TBDLootConfirm.yes)
+ns.UI.Show("log")
+assert(#sent > 0, "messages sent")
+local st = G.TBDLootDB.dev.selftest
+assert(st and st.failed == 0, "selftest in game env: " .. tostring(st and st.failed))
+-- test mode (REQ-TEST-*): separate log, small-group raid, simulated rolls, real log untouched
+local realCount, realRaids = ns.Store.Log():Count(), #ns.Store.State().raidList
+G.SlashCmdList.TBDLOOT("test")
+assert(ns.Store.TestMode() and ns.Store.Guild() == "TBD [Test]" and ns.Store.Log():Count() == 0, "test log selected")
+assert(ns.Store.ready, "ready after the sync wait (timers run at once here)")
+ns.UI.Show("bis")
+click(ns.UI.pages.bis.frame.noRoster.button) -- create the test roster
+local TS = ns.Store.State()
+assert(TS.roster and TS.roster.guild == "TBD" and ns.Query.Setting(TS, "minGuild") == 1, "test roster: real guild, test settings")
+ns.Raid.Fill()
+G.TBDLootDB.ui.lootMode = "gate" -- the Manage tab choice from above was "collect"
+ns.Raid.Start()
+TS = ns.Store.State()
+assert(TS.activeRaid and TS.raids[TS.activeRaid].attendees["Design Paws"], "solo test raid with attendance")
+-- simulated roll, free item: plain bar, no RollOnLoot
+local before = 0; for _ in pairs(lootRolls) do before = before + 1 end
+G.SlashCmdList.TBDLOOT("test drop 30001")
+local simBar
+for id, b in pairs(ns.RollUI.bars) do if id < 0 then simBar = b end end
+assert(simBar and simBar.need.enabled and not simBar.force.shown, "simulated free roll bar: " .. tostring(simBar) .. " " .. tostring(printed[#printed]) .. " " .. tostring(simBar and simBar.need.enabled) .. tostring(simBar and simBar.force.shown))
+click(simBar.greed)
+local after = 0; for _ in pairs(lootRolls) do after = after + 1 end
+assert(after == before and printed[#printed]:find("[Test]", 1, true), "simulated choice only printed: " .. after .. "/" .. before .. " " .. tostring(printed[#printed]))
+-- simulated gated roll: "Need anyway (test)" runs the wrong-Need path
+ns.GroupLoot.decisions[30002] = { d = { item = 30002, kind = "prio", allowed = { "Bert Beta" }, prio = 3 }, at = G.GetTime() }
+G.SlashCmdList.TBDLOOT("test drop 30002")
+simBar = nil
+for id, b in pairs(ns.RollUI.bars) do if id < 0 then simBar = b end end
+assert(simBar and not simBar.need.enabled and simBar.force.shown, "gated simulated bar with Need anyway")
+click(simBar.force)
+TS = ns.Store.State()
+assert(TS.raids[TS.activeRaid].wrongNeeds[1].player == "Design Paws", "WRONG_NEED in the test log")
+local tagged = false
+for _, m in ipairs(printed) do if m:find("[Test] TBD Loot", 1, true) then tagged = true end end
+assert(tagged, "group lines tagged [Test]")
+-- pretend loot window
+G.SlashCmdList.TBDLOOT("test loot 30003 30004")
+assert(G.TBDLootLootPanel.shown and G.TBDLootLootPanel.rows[2].shown, "pretend loot window in the panel")
+G.SlashCmdList.TBDLOOT("test loot")
+assert(not G.TBDLootLootPanel.shown, "closed")
+ns.Raid.Close()
+G.SlashCmdList.TBDLOOT("test reset")
+assert(ns.Store.Log():Count() == 0, "test log emptied")
+G.SlashCmdList.TBDLOOT("test")
+assert(not ns.Store.TestMode() and ns.Store.Guild() == "TBD", "back to the real log")
+assert(ns.Store.Log():Count() == realCount and #ns.Store.State().raidList == realRaids, "real log untouched")
+G.SlashCmdList.TBDLOOT("test drop 30001")
+assert(printed[#printed]:find(ns.L.TEST_ONLY, 1, true), "drop only in test mode")
+
+-- outsider (REQ-SYNC-13, -14, REQ-UI-14): the owner hands over to Bert, who removes me
+assert(ns.Store.Author("MEMBER_ADD", { players = { B } }))
+assert(ns.Store.Author("OFFICER_ADD", { player = B }))
+assert(ns.Store.Author("OWNER_TRANSFER", { to = B }))
+for _, ev in ipairs(ns.Store.Log():Sorted()) do other:Add(ev) end
+local x1 = other:Create(B, "OFFICER_REMOVE", { player = "Design Paws" }, ns.Env.Now())
+local x2 = other:Create(B, "MEMBER_REMOVE", { player = "Design Paws" }, ns.Env.Now())
+ns.Store.Ingest({ x1, x2 })
+assert(ns.Store.IsOutsider(), "now an outsider")
+assert(not ns.UI.Visible("raid"), "outsider: no Manage tab")
+for _, key in ipairs(ns.UI.order) do
+    if not ns.UI.Visible(key) then key = "bis" end
+    ns.UI.Show(key)
+    local nr = ns.UI.pages[key].frame.noRoster
+    assert(nr and nr.shown and nr.text.text == ns.L.NOT_ON_ROSTER:format("TBD") and not nr.button.shown, "outsider notice on " .. key)
+end
+assert(ns.Store.Author("BIS_ADD", { item = 1 }) == nil, "outsiders author nothing")
+local events = ns.Store.Log():Count()
+fire("PLAYER_LOGOUT")
+local gdb = G.TBDLootDB.guilds.TBD
+assert(next(gdb.log) == nil and gdb.runtime.outsider == true, "outsider keeps no log")
+print(("smoke ok: %d events, %d messages, %d chat lines"):format(events, #sent, #printed))
+return 0

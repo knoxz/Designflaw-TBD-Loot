@@ -1,0 +1,10 @@
+# Local notes for AI coding agents: not published
+CLAUDE.md
+AGENTS.md
+.claude/
+
+# Build and tool output
+.release/
+*.zip
+__pycache__/
+*.pyc

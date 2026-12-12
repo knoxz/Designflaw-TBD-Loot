@@ -1,0 +1,100 @@
+-- My BiS tab (REQ-UI-02).
+local _, ns = ...
+local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI
+
+-- The id of the player's pending removal request for the item, or nil.
+local function pendingFor(S, player, item)
+    for _, r in ipairs(Q.PendingRequests(S)) do
+        if r.player == player and r.item == item then return r.id end
+    end
+    return nil
+end
+
+local function tryAdd(f)
+    local id = Env.ParseItem(f.edit:GetText())
+    if not id then
+        Env.Print(L.BAD_ITEM)
+        return
+    end
+    Env.WithItem(id, function(_, link)
+        UI.Confirm(L.CONFIRM_ADD:format(link or ("item " .. id)), function()
+            Store.Author("BIS_ADD", { item = id })
+            f.edit:SetText("")
+        end)
+    end)
+end
+
+local function build(f)
+    f.title = UI.Heading(f, "")
+    f.title:SetPoint("TOPLEFT", 0, 0)
+
+    f.edit = W.Edit(f, 330, L.ADD_ITEM_HINT)
+    f.edit:SetPoint("TOPLEFT", 0, -34)
+    f.edit.onEnter = function() tryAdd(f) end
+    f.add = W.Button(f, L.ADD_ITEM, 110, function() tryAdd(f) end, "primary")
+    f.add:SetPoint("LEFT", f.edit, "RIGHT", 8, 0)
+    f.notice = W.Text(f, 12, "warn")
+    f.notice:SetPoint("LEFT", f.add, "RIGHT", 12, 0)
+
+    f.list = W.List(f, 44, function(row)
+        row.icon = W.ItemIconButton(row, 32)
+        row.icon:SetPoint("LEFT", 6, 0)
+        row.name = W.Text(row, 13, "text")
+        row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 10, -2)
+        row.state = W.Text(row, 11, "dim")
+        row.state:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 10, 2)
+        row.remove = W.Button(row, L.REQUEST_REMOVAL, 150, function(self)
+            if self.req then
+                Store.Author("BIS_REMOVE_CANCEL", { req = self.req }) -- REQ-BIS-13
+            else
+                Store.Author("BIS_REMOVE_REQ", { item = self.item })
+            end
+        end)
+        row.remove:SetPoint("RIGHT", -8, 0)
+    end, function(row, item)
+        local S = Store.State()
+        local me = Env.Me()
+        row.icon:SetItem(item.id, item.received)
+        row.name:SetText(W.ItemLink(item.id))
+        local state = item.received and Theme.Color("good", L.RECEIVED) or Theme.Color("dim", L.NOT_RECEIVED)
+        if item.pending then
+            state = state .. "  ·  " .. Theme.Color("warn", L.REMOVAL_PENDING)
+        elseif item.declinedBy then
+            state = state .. "  ·  " .. Theme.Color("bad", L.REMOVAL_DECLINED:format(UI.Name(item.declinedBy)))
+        end
+        row.state:SetText(state)
+        row.remove.item = item.id
+        row.remove.req = item.pending
+        row.remove.text:SetText(item.pending and L.CANCEL_REQUEST or L.REQUEST_REMOVAL)
+        -- a pending request can always be cancelled; a new one needs membership
+        row.remove:SetEnabled(Store.ready and S.roster ~= nil and me ~= nil and (item.pending ~= nil or Q.IsMember(S, me)))
+    end)
+    f.list:SetPoint("TOPLEFT", 0, -72)
+    f.list:SetPoint("BOTTOMRIGHT", 0, 0)
+end
+
+local function refresh(f)
+    if UI.NoRoster(f) then return end
+    local S = Store.State()
+    local me = Env.Me()
+    local list = Q.List(S, me)
+    local size = Q.Setting(S, "bisSize")
+    f.title:SetText(L.MY_LIST:format(#list, size))
+    local locked = S.activeRaid ~= nil
+    local full = #list >= size
+    local member = Q.IsMember(S, me) -- REQ-UI-14, REQ-BIS-15
+    f.add:SetEnabled(Store.ready and member and not locked and not full)
+    if f.edit.SetEnabled then f.edit:SetEnabled(member and not locked and not full) end
+    f.notice:SetText(not member and L.NOT_MEMBER_BIS or (locked and L.LIST_LOCKED or (full and L.LIST_FULL or "")))
+    local data = {}
+    for _, id in ipairs(list) do
+        local last = Q.LastRequest(S, me, id)
+        data[#data + 1] = {
+            id = id, received = Q.Received(S, me, id), pending = pendingFor(S, me, id),
+            declinedBy = last and last.status == "declined" and last.by or nil,
+        }
+    end
+    f.list:SetData(data)
+end
+
+UI.Register("bis", L.TAB_BIS, build, refresh)

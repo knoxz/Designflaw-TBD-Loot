@@ -1,0 +1,445 @@
+-- Small widget kit in the Void look: panels, borders, text, buttons, edit boxes, scroll lists, item lines, dialogs.
+local _, ns = ...
+local Theme = ns.Theme
+local Env = ns.Env
+
+local W = {}
+ns.W = W
+
+function W.Fill(frame, colorName, alpha, layer)
+    local t = frame:CreateTexture(nil, layer or "BACKGROUND")
+    t:SetAllPoints()
+    Theme.Paint(t, colorName, alpha)
+    return t
+end
+
+-- 1 px border made of four textures. Returns a table with :SetColor(name, alpha).
+function W.Border(frame, colorName, alpha)
+    local edges = {}
+    local function edge(p1, p2, horizontal)
+        local t = frame:CreateTexture(nil, "BORDER")
+        t:SetPoint(p1)
+        t:SetPoint(p2)
+        if horizontal then t:SetHeight(1) else t:SetWidth(1) end
+        edges[#edges + 1] = t
+    end
+    edge("TOPLEFT", "TOPRIGHT", true)
+    edge("BOTTOMLEFT", "BOTTOMRIGHT", true)
+    edge("TOPLEFT", "BOTTOMLEFT", false)
+    edge("TOPRIGHT", "BOTTOMRIGHT", false)
+    local b = {}
+    function b:SetColor(name, a)
+        for _, t in ipairs(edges) do Theme.Paint(t, name, a) end
+    end
+    b:SetColor(colorName or "borderDim", alpha)
+    return b
+end
+
+function W.Panel(parent, colorName, borderName)
+    local f = CreateFrame("Frame", nil, parent)
+    f.bg = W.Fill(f, colorName or "panel")
+    f.border = W.Border(f, borderName or "borderDim")
+    return f
+end
+
+function W.Text(parent, size, colorName, justify)
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    Theme.Font(fs, size, colorName)
+    fs:SetJustifyH(justify or "LEFT")
+    fs:SetWordWrap(false)
+    return fs
+end
+
+------------------------------------------------------------------------
+-- Buttons: flat, violet on hover; "primary" is filled with the accent, "danger" is red.
+------------------------------------------------------------------------
+function W.Button(parent, label, width, onClick, style)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(width or 110, 24)
+    b.bg = W.Fill(b, style == "primary" and "accent" or "button", style == "primary" and 0.85 or 1)
+    b.border = W.Border(b, style == "danger" and "bad" or (style == "primary" and "accent" or "border"), style == "danger" and 0.7 or 1)
+    b.text = W.Text(b, 12, style == "primary" and "title" or "text", "CENTER")
+    b.text:SetPoint("CENTER")
+    b.text:SetText(label)
+    b.style = style
+    b:SetScript("OnEnter", function(self)
+        if not self:IsEnabled() then return end
+        if self.style == "primary" then self.bg:SetAlpha(1) else Theme.Paint(self.bg, "buttonHover") end
+        self.border:SetColor(self.style == "danger" and "bad" or "accent")
+        if self.tooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(self.tooltip, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function(self)
+        if self.style == "primary" then self.bg:SetAlpha(0.85) else Theme.Paint(self.bg, "button") end
+        self.border:SetColor(self.style == "danger" and "bad" or (self.style == "primary" and "accent" or "border"), self.style == "danger" and 0.7 or 1)
+        GameTooltip:Hide()
+    end)
+    b:SetScript("OnClick", function(self)
+        PlaySound(SOUNDKIT and SOUNDKIT.U_CHAT_SCROLL_BUTTON or 1115)
+        if onClick then onClick(self) end
+    end)
+    hooksecurefunc(b, "SetEnabled", function(self, enabled)
+        self:SetAlpha(enabled and 1 or 0.4)
+    end)
+    function b:SetLabel(text) self.text:SetText(text) end
+    function b:SetStyle(s)
+        if self.style == s then return end
+        self.style = s
+        Theme.Paint(self.bg, s == "primary" and "accent" or "button", s == "primary" and 0.85 or 1)
+        self.border:SetColor(s == "danger" and "bad" or (s == "primary" and "accent" or "border"), s == "danger" and 0.7 or 1)
+        Theme.Font(self.text, 12, s == "primary" and "title" or "text")
+    end
+    return b
+end
+
+------------------------------------------------------------------------
+-- Edit box with placeholder; shift-clicked item links go into the focused one.
+------------------------------------------------------------------------
+local focused
+
+function W.Edit(parent, width, placeholder)
+    local e = CreateFrame("EditBox", nil, parent)
+    e:SetSize(width or 160, 24)
+    e:SetAutoFocus(false)
+    e:SetTextInsets(8, 8, 0, 0)
+    e:SetFont(Theme.FONT, 12, "")
+    e:SetTextColor(unpack(Theme.C.text))
+    e.bg = W.Fill(e, "field")
+    e.border = W.Border(e, "border")
+    e.hint = W.Text(e, 12, "dim")
+    e.hint:SetPoint("LEFT", 8, 0)
+    e.hint:SetText(placeholder or "")
+    local function update(self) self.hint:SetShown(self:GetText() == "" and not self:HasFocus()) end
+    e:SetScript("OnEditFocusGained", function(self)
+        focused = self
+        self.border:SetColor("accent")
+        update(self)
+    end)
+    e:SetScript("OnEditFocusLost", function(self)
+        if focused == self then focused = nil end
+        self.border:SetColor("border")
+        update(self)
+    end)
+    e:SetScript("OnTextChanged", update)
+    e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    e:SetScript("OnHide", function(self) if self:HasFocus() then self:ClearFocus() end end)
+    e:SetScript("OnEnterPressed", function(self)
+        if self.onEnter then self.onEnter(self) end
+        self:ClearFocus()
+    end)
+    return e
+end
+
+local lastLink, lastLinkTime
+local function insertLink(link)
+    if not focused or not link then return end
+    if link == lastLink and lastLinkTime == GetTime() then return end
+    lastLink, lastLinkTime = link, GetTime()
+    focused:SetText(link)
+    focused:SetCursorPosition(0)
+end
+if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
+if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
+
+------------------------------------------------------------------------
+-- Suggestion dropdown under an edit box (REQ-UI-13). source() returns candidate names.
+-- Click or Tab fills the edit; edit.onPick(edit, name) runs after a pick.
+------------------------------------------------------------------------
+local suggestBox, SUGGEST_MAX, SUGGEST_H = nil, 8, 20
+
+local function pick(edit, name)
+    edit:SetText(name)
+    edit:SetCursorPosition(#name)
+    if suggestBox then suggestBox:Hide() end
+    if edit.onPick then edit.onPick(edit, name) end
+end
+
+local function suggestFrame()
+    if suggestBox then return suggestBox end
+    local b = CreateFrame("Frame", "TBDLootSuggest", UIParent)
+    b:SetFrameStrata("FULLSCREEN_DIALOG")
+    b:SetClampedToScreen(true)
+    b:EnableMouse(true)
+    W.Fill(b, "frame", 1)
+    W.Border(b, "accent", 0.8)
+    b.rows = {}
+    for i = 1, SUGGEST_MAX do
+        local r = CreateFrame("Button", nil, b)
+        r:SetHeight(SUGGEST_H)
+        r:SetPoint("TOPLEFT", 1, -1 - (i - 1) * SUGGEST_H)
+        r:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * SUGGEST_H)
+        r.hover = W.Fill(r, "accent", 0.2, "ARTWORK")
+        r.hover:Hide()
+        r.text = W.Text(r, 12, "text")
+        r.text:SetPoint("LEFT", 8, 0)
+        r:SetScript("OnEnter", function(self) self.hover:Show() end)
+        r:SetScript("OnLeave", function(self) self.hover:Hide() end)
+        r:SetScript("OnClick", function(self)
+            if b.owner and self.name then pick(b.owner, self.name) end
+        end)
+        b.rows[i] = r
+    end
+    b:Hide()
+    suggestBox = b
+    return b
+end
+
+function W.ShowSuggestions(edit)
+    if not edit.suggest then return end
+    local b = suggestFrame()
+    local text = edit:GetText() or ""
+    local list = ns.Names.Match(edit.suggest() or {}, text, SUGGEST_MAX)
+    if #list == 0 or (#list == 1 and list[1] == text) then
+        if b.owner == edit then b:Hide() end
+        return
+    end
+    b.owner, b.first = edit, list[1]
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", 0, -2)
+    b:SetWidth(math.max(edit:GetWidth(), 180))
+    b:SetHeight(#list * SUGGEST_H + 2)
+    for i, r in ipairs(b.rows) do
+        r.name = list[i]
+        r:SetShown(list[i] ~= nil)
+        if list[i] then r.text:SetText(ns.UI and ns.UI.Name(list[i]) or list[i]) end -- class colour (REQ-UI-19)
+    end
+    b:Show()
+end
+
+function W.SuggestShown(edit)
+    return suggestBox ~= nil and suggestBox:IsShown() and suggestBox.owner == edit
+end
+
+function W.Suggest(edit, source)
+    edit.suggest = source
+    if edit.suggestHooked then return end
+    edit.suggestHooked = true
+    edit:HookScript("OnTextChanged", function(self, userInput)
+        if userInput then W.ShowSuggestions(self) end
+    end)
+    local function hide(self)
+        if suggestBox and suggestBox.owner == self then suggestBox:Hide() end
+    end
+    edit:HookScript("OnEditFocusLost", function(self)
+        -- a click on a suggestion takes the focus first; let that click land
+        if suggestBox and suggestBox.owner == self and suggestBox:IsMouseOver() then return end
+        hide(self)
+    end)
+    edit:HookScript("OnHide", hide)
+    edit:SetScript("OnTabPressed", function(self)
+        if W.SuggestShown(self) and suggestBox.first then pick(self, suggestBox.first) end
+    end)
+end
+
+------------------------------------------------------------------------
+-- Scroll area with a slim violet thumb.
+------------------------------------------------------------------------
+function W.Scroll(parent)
+    local s = CreateFrame("ScrollFrame", nil, parent)
+    local content = CreateFrame("Frame", nil, s)
+    content:SetSize(1, 1)
+    s:SetScrollChild(content)
+    s.content = content
+    local track = CreateFrame("Frame", nil, s)
+    track:SetPoint("TOPRIGHT", s, "TOPRIGHT", 0, 0)
+    track:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", 0, 0)
+    track:SetWidth(4)
+    local thumb = track:CreateTexture(nil, "OVERLAY")
+    Theme.Paint(thumb, "accent", 0.6)
+    thumb:SetWidth(4)
+    s.track, s.thumb = track, thumb
+
+    local function layout()
+        local view, total = s:GetHeight(), content:GetHeight()
+        local max = math.max(0, total - view)
+        if s:GetVerticalScroll() > max then s:SetVerticalScroll(max) end
+        if max <= 0 or view <= 0 then
+            thumb:Hide()
+            return
+        end
+        thumb:Show()
+        local h = math.max(20, view * view / total)
+        thumb:SetHeight(h)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOP", track, "TOP", 0, -(view - h) * s:GetVerticalScroll() / max)
+    end
+    s.Layout = layout
+    s:EnableMouseWheel(true)
+    s:SetScript("OnMouseWheel", function(self, delta)
+        local max = math.max(0, content:GetHeight() - self:GetHeight())
+        local v = math.min(max, math.max(0, self:GetVerticalScroll() - delta * 40))
+        self:SetVerticalScroll(v)
+        layout()
+    end)
+    s:SetScript("OnSizeChanged", function(self, w)
+        content:SetWidth(math.max(1, w - 8))
+        layout()
+    end)
+    function s:SetContentHeight(h)
+        content:SetWidth(math.max(1, (s:GetWidth() or 0) - 8))
+        content:SetHeight(math.max(1, h))
+        layout()
+    end
+    return s
+end
+
+------------------------------------------------------------------------
+-- Pooled rows in a scroll area. build(row) once per row, fill(row, data, index) per refresh.
+------------------------------------------------------------------------
+function W.List(parent, rowHeight, build, fill)
+    local scroll = W.Scroll(parent)
+    local rows = {}
+    scroll.rows = rows
+    function scroll:SetData(data)
+        for i, item in ipairs(data) do
+            local row = rows[i]
+            if not row then
+                row = CreateFrame("Button", nil, scroll.content)
+                row:SetHeight(rowHeight)
+                row:SetPoint("TOPLEFT", 0, -(i - 1) * rowHeight)
+                row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowHeight)
+                row.stripe = W.Fill(row, "panel", (i % 2 == 0) and 0.35 or 0)
+                row.hover = W.Fill(row, "accent", 0.08, "ARTWORK")
+                row.hover:Hide()
+                row:SetScript("OnEnter", function(self) self.hover:Show() end)
+                row:SetScript("OnLeave", function(self) self.hover:Hide() end)
+                build(row)
+                rows[i] = row
+            end
+            row:Show()
+            fill(row, item, i)
+        end
+        for i = #data + 1, #rows do rows[i]:Hide() end
+        scroll:SetContentHeight(#data * rowHeight)
+    end
+    return scroll
+end
+
+------------------------------------------------------------------------
+-- Items
+------------------------------------------------------------------------
+local pendingItems, known = {}, {}
+
+-- Link of a cached item, or a placeholder; refreshes the UI once the item loads (asynchronously,
+-- never from inside a refresh, so a load callback that fires at once can't recurse).
+function W.ItemLink(id)
+    if not id then return "?" end
+    if known[id] then return known[id] end
+    local _, link, quality = Env.ItemInfo(id)
+    if link then
+        known[id] = Env.ColorLink(link, quality)
+        return known[id]
+    end
+    if not pendingItems[id] then
+        pendingItems[id] = true
+        Env.WithItem(id, function(name, loadedLink)
+            known[id] = loadedLink or (name and ("[" .. name .. "]"))
+            C_Timer.After(0, function()
+                if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+            end)
+        end)
+    end
+    return Theme.Color("dim", "[" .. id .. "]")
+end
+
+function W.ItemIcon(id)
+    return Env.ItemIcon(id)
+end
+
+-- Icon with tooltip; :SetItem(id, mark). mark: true = received BiS item (green check badge and
+-- ring), false = open BiS item (plain), "selected" = picked item (accent ring), nil = plain (REQ-UI-16).
+local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
+function W.ItemIconButton(parent, size)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size, size)
+    -- the ring sits outside the icon, so the icon never hides it
+    b.ring = b:CreateTexture(nil, "BACKGROUND")
+    b.ring:SetPoint("TOPLEFT", -2, 2)
+    b.ring:SetPoint("BOTTOMRIGHT", 2, -2)
+    b.ring:Hide()
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.border = W.Border(b, "borderDim")
+    local badge = math.max(12, math.floor(size * 0.6))
+    b.check = b:CreateTexture(nil, "OVERLAY")
+    b.check:SetSize(badge, badge)
+    b.check:SetPoint("BOTTOMRIGHT", math.floor(badge / 4), -math.floor(badge / 4))
+    b.check:SetTexture(CHECK)
+    b.check:Hide()
+    b:SetScript("OnEnter", function(self)
+        if not self.item then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetHyperlink("item:" .. self.item)
+        if self.mark == true then
+            GameTooltip:AddLine(Theme.Color("good", ns.L.ICON_RECEIVED))
+        elseif self.mark == false then
+            GameTooltip:AddLine(Theme.Color("dim", ns.L.ICON_OPEN))
+        end
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self)
+        if self.item and IsModifiedClick("CHATLINK") then
+            local _, link, quality = Env.ItemInfo(self.item)
+            link = Env.ColorLink(link, quality)
+            if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
+        end
+    end)
+    function b:SetItem(id, mark)
+        self.item, self.mark = id, mark
+        self.icon:SetTexture(W.ItemIcon(id))
+        local ring = (mark == true and "good") or (mark == "selected" and "accent") or nil
+        if ring then Theme.Paint(self.ring, ring) end
+        self.ring:SetShown(ring ~= nil)
+        self.check:SetShown(mark == true)
+        self.border:SetColor(ring or "borderDim")
+        W.ItemLink(id)
+    end
+    return b
+end
+
+------------------------------------------------------------------------
+-- Confirm dialog (themed). input: show an edit box and pass its text to onYes.
+------------------------------------------------------------------------
+local dialog
+function W.Confirm(text, onYes, input, suggest)
+    if not dialog then
+        dialog = CreateFrame("Frame", "TBDLootConfirm", UIParent)
+        dialog:SetSize(380, 150)
+        dialog:SetPoint("CENTER", 0, 120)
+        dialog:SetFrameStrata("DIALOG")
+        dialog:EnableMouse(true)
+        W.Fill(dialog, "frame", 1)
+        W.Border(dialog, "accent", 0.9)
+        local glow = dialog:CreateTexture(nil, "BORDER")
+        glow:SetPoint("TOPLEFT", 1, -1)
+        glow:SetPoint("TOPRIGHT", -1, -1)
+        glow:SetHeight(40)
+        Theme.Fade(glow, "accent", "VERTICAL", 0, 0.14)
+        dialog.text = W.Text(dialog, 13, "text", "CENTER")
+        dialog.text:SetPoint("TOPLEFT", 16, -18)
+        dialog.text:SetPoint("TOPRIGHT", -16, -18)
+        dialog.text:SetWordWrap(true)
+        dialog.edit = W.Edit(dialog, 240, "")
+        dialog.edit:SetPoint("BOTTOM", 0, 50)
+        dialog.yes = W.Button(dialog, ns.L.YES, 110, function()
+            dialog:Hide()
+            if dialog.onYes then dialog.onYes(dialog.edit:GetText()) end
+        end, "primary")
+        dialog.yes:SetPoint("BOTTOMRIGHT", dialog, "BOTTOM", -6, 14)
+        dialog.no = W.Button(dialog, ns.L.CANCEL, 110, function() dialog:Hide() end)
+        dialog.no:SetPoint("BOTTOMLEFT", dialog, "BOTTOM", 6, 14)
+        tinsert(UISpecialFrames, "TBDLootConfirm")
+    end
+    dialog.text:SetText(text)
+    dialog.onYes = onYes
+    dialog.edit:SetShown(input ~= nil)
+    dialog.edit:SetText(type(input) == "string" and input or "")
+    if suggest then W.Suggest(dialog.edit, suggest) else dialog.edit.suggest = nil end
+    dialog:SetHeight(input and 170 or 140)
+    dialog:Show()
+end
