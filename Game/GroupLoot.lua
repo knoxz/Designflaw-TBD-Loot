@@ -134,7 +134,7 @@ end
 
 local CHOICE_KEY = { [NEED] = "GL_NEED", [GREED] = "GL_GREED", [PASS] = "GL_PASS" }
 
--- The player's own choice, from TBD Loot's bar. force: "Need anyway (test)" on a simulated roll (REQ-TEST-05).
+-- The player's own choice, from Designflaw <TBD> Loot's bar. force: "Need anyway (test)" on a simulated roll (REQ-TEST-05).
 function GroupLoot.Choose(rollID, choice, force)
     local entry = GroupLoot.rolls[rollID]
     if not entry or entry.closed then return end

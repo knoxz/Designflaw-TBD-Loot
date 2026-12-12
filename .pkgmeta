@@ -1,10 +1,11 @@
-package-as: TBD Loot
+package-as: Designflaw TBD Loot
 
 enable-nolib-creation: no
 
 ignore:
   - README.md
   - specs
+  - media
   - tests/run.py
   - tests/run.lua
   - tests/smoke.lua

@@ -165,7 +165,7 @@ G.LibStub = function(name)
 end
 
 local files = {}
-for line in io.lines("TBD Loot.toc") do
+for line in io.lines("Designflaw TBD Loot.toc") do
     line = line:gsub("\r", "")
     if line ~= "" and not line:match("^##") and not line:match("^Libs\\") then
         files[#files + 1] = (line:gsub("\\", "/"))
@@ -174,7 +174,7 @@ end
 for _, file in ipairs(files) do
     local chunk, err = loadfile(file)
     if not chunk then error("LOAD " .. err) end
-    chunk("TBD Loot", ns)
+    chunk("Designflaw TBD Loot", ns)
 end
 
 local function fire(event, ...)
@@ -183,7 +183,7 @@ local function fire(event, ...)
     end
 end
 
-fire("ADDON_LOADED", "TBD Loot")
+fire("ADDON_LOADED", "Designflaw TBD Loot")
 fire("PLAYER_LOGIN")
 assert(ns.Store.Guild() == "TBD", "guild selected")
 assert(ns.Env.Me() == "Design Paws", "name: " .. tostring(ns.Env.Me()))
@@ -514,7 +514,7 @@ click(simBar.force)
 TS = ns.Store.State()
 assert(TS.raids[TS.activeRaid].wrongNeeds[1].player == "Design Paws", "WRONG_NEED in the test log")
 local tagged = false
-for _, m in ipairs(printed) do if m:find("[Test] TBD Loot", 1, true) then tagged = true end end
+for _, m in ipairs(printed) do if m:find("[Test] Designflaw <TBD> Loot", 1, true) then tagged = true end end
 assert(tagged, "group lines tagged [Test]")
 -- pretend loot window
 G.SlashCmdList.TBDLOOT("test loot 30003 30004")

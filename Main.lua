@@ -1,5 +1,5 @@
 -- Entry point: init, guild detection, slash commands, self test (REQ-UI-08, -09).
-local _, ns = ...
+local ADDON, ns = ...
 local Env, Store, L = ns.Env, ns.Store, ns.L
 
 local function detectGuild()
@@ -93,7 +93,7 @@ SlashCmdList.TBDLOOT = function(msg)
 end
 
 Env.On("ADDON_LOADED", function(_, name)
-    if name ~= "TBD Loot" then return end
+    if name ~= ADDON then return end
     Store.Init()
     local dev = Store.DB().dev
     dev.lastLoad = { at = date("%Y-%m-%d %H:%M:%S"), version = ns.VERSION, build = select(4, GetBuildInfo()), forever = Env.isForever }

@@ -1,4 +1,4 @@
--- Roll request popup (REQ-LOOT-11) and TBD Loot's own group-loot roll bars (REQ-LOOT-30).
+-- Roll request popup (REQ-LOOT-11) and Designflaw <TBD> Loot's own group-loot roll bars (REQ-LOOT-30).
 -- Own frames only, so they look and work the same with any UI (Blizzard, ElvUI, EllesmereUI ...).
 local _, ns = ...
 local Theme, W, Env, Store, L = ns.Theme, ns.W, ns.Env, ns.Store, ns.L

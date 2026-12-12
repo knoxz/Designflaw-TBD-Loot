@@ -436,7 +436,7 @@ end
 -- Output and debug log (REQ-UI-10)
 ------------------------------------------------------------------------
 function Env.Print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff8575ffTBD|r|cffd94dffLoot|r: " .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage("|cff8575ffDesignflaw <TBD>|r |cffd94dffLoot|r: " .. tostring(msg))
 end
 
 function Env.Debug(msg)

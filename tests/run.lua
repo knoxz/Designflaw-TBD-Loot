@@ -2,7 +2,7 @@
 -- Run from the addon folder with tests/run.py (Lua 5.1 via lupa). Returns the number of failed tests.
 local ns = {}
 local files = {}
-for line in io.lines("TBD Loot.toc") do
+for line in io.lines("Designflaw TBD Loot.toc") do
     line = line:gsub("\r", "")
     if line:match("^Core\\") or line:match("^Locales\\") or line:match("^tests\\") then
         files[#files + 1] = (line:gsub("\\", "/"))
@@ -15,7 +15,7 @@ for _, file in ipairs(files) do
         print("LOAD ERROR " .. err)
         return 1
     end
-    chunk("TBD Loot", ns)
+    chunk("Designflaw TBD Loot", ns)
 end
 
 local result = ns.T.Run()

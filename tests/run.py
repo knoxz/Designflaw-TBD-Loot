@@ -1,4 +1,4 @@
-"""Runs the TBD Loot tests with Lua 5.1 (pip install lupa).
+"""Runs the Designflaw <TBD> Loot tests with Lua 5.1 (pip install lupa).
 
 Usage: python tests/run.py [-v]
   1. Core acceptance tests (tests/run.lua)

@@ -1,7 +1,7 @@
-# TBD Loot
+# Designflaw <TBD> Loot
 
-A guild loot addon for **WoW Forever** (client 1.60.x, `## Interface: 16001`): BiS lists with
-attendance-based loot priority, synced over the guild addon channel.
+A guild loot addon for **WoW Forever** (client 1.60.x, `## Interface: 16001`). Members keep BiS lists, loot
+priority follows raid attendance and items already received, and all data syncs over the guild addon channel.
 
 - Each roster member lists 5 BiS items (the number is a setting). The lists are unordered and permanent;
   removing an item needs an officer's approval.
@@ -13,13 +13,14 @@ attendance-based loot priority, synced over the guild addon channel.
 - Raid history with officer corrections, an in-game audit log, and a test mode for 2–3 players.
 - German and English.
 
-Type `/tbd` in game for the commands.
+Type `/tbd` in game for the commands. The addon folder is `Designflaw TBD Loot`.
 
 ## Development
 
 - `Core/` holds all the rules and uses no WoW API. `Game/`, `Comm/` and `UI/` are the WoW layer.
 - `specs/` lists the requirements (`REQ-<AREA>-<NN>`). Code and tests refer to these IDs.
 - Offline tests: `python tests/run.py` (needs `pip install lupa`). In game: `/tbd selftest`.
+- `media/` holds the project logo and the script that draws it (`python media/logo.py media/logo.png`, needs Pillow).
 
 ## Releases
 

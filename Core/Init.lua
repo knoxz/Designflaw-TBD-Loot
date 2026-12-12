@@ -1,4 +1,4 @@
--- TBD Loot: namespace and constants. Core files use no WoW API (see specs/README.md).
+-- Designflaw <TBD> Loot: namespace and constants. Core files use no WoW API (see specs/README.md).
 local _, ns = ...
 
 ns.VERSION = "0.1.10"

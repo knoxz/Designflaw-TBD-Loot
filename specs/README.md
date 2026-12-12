@@ -1,4 +1,4 @@
-# TBD Loot specs
+# Designflaw <TBD> Loot specs
 
 `CLAUDE.md` holds the rules in prose. These files turn them into numbered requirements that code and tests point to.
 
