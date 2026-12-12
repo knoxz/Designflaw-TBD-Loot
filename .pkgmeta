@@ -9,3 +9,7 @@ ignore:
   - tests/run.py
   - tests/run.lua
   - tests/smoke.lua
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown

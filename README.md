@@ -26,7 +26,8 @@ Type `/tbd` in game for the commands. The addon folder is `Designflaw TBD Loot`.
 
 Push a tag such as `v0.2.0` and GitHub Actions packages the addon with the
 [BigWigs packager](https://github.com/BigWigsMods/packager) and uploads it to CurseForge as a WoW Forever file.
-Tags with `alpha` or `beta` in them are released as alpha or beta.
+Tags with `alpha` or `beta` in them are released as alpha or beta. The release notes come from
+[CHANGELOG.md](CHANGELOG.md); add the new version's section there before tagging.
 
 ## License
 
