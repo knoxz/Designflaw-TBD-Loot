@@ -192,7 +192,7 @@ local function build(f)
         ns.Sync.Ping()
     end); at(f.syncNow); y = y + 32
     f.peers = W.Text(c, 12, "text"); at(f.peers); f.peers:SetWidth(620); f.peers:SetWordWrap(true)
-    f.peers:SetJustifyV("TOP"); f.peers:SetHeight(200); y = y + 210
+    f.peers:SetJustifyV("TOP"); f.peers:SetHeight(400); y = y + 410
 
     f.delete = W.Button(c, L.DELETE_ROSTER, 150, function()
         UI.Confirm(L.CONFIRM_DELETE, function() Store.Author("ROSTER_DELETE") end)
@@ -265,13 +265,14 @@ local function refresh(f)
         s.set:SetEnabled(staff and ready)
     end
 
-    -- REQ-SYNC-08, -17: the same line as the footer, then every online player's state and addon version
-    f.syncState:SetText(UI.SyncText())
+    -- REQ-SYNC-08, -17, -19: the same line as the footer with this client's count, then every online player's
+    -- state, counts, progress and addon version
     local st, lines = ns.Sync.Status(), {}
-    local colors = { same = "good", behind = "warn", ahead = "warn", differs = "bad" }
+    f.syncState:SetText(UI.SyncText() .. (st and ("    " .. UI.SyncMine(st)) or ""))
     for _, p in ipairs(st and st.list or {}) do
-        lines[#lines + 1] = ("%s  %s  %s"):format(UI.Name(p.name),
-            Theme.Color(colors[p.state], L["SYNC_STATE_" .. p.state]), p.ver and Theme.Color("dim", "v" .. p.ver) or "")
+        lines[#lines + 1] = ("%s  %s  %s  %s"):format(UI.Name(p.name),
+            Theme.Color(UI.SYNC_COLOR[p.state], L["SYNC_STATE_" .. p.state]), UI.SyncDetail(p),
+            p.ver and Theme.Color("dim", "v" .. p.ver) or "")
     end
     f.peers:SetText(table.concat(lines, "\n"))
     f.delete:SetShown(owner)

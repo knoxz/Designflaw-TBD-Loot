@@ -7,12 +7,14 @@ Transport: AceComm prefix `TBDLoot`, channel `GUILD`. Payload: AceSerializer →
 
 | Type | Fields | Meaning |
 | --- | --- | --- |
-| `S` summary | `v` protocol, `sum` = { [author] = { n = highest contiguous counter, d = digest of events 1..n } }, `c` checksum, `cnt`, `ver` | "this is what I have" |
+| `S` summary | `v` protocol, `sum` = { [author] = { n = highest contiguous counter, d = digest of events 1..n } }, `c` checksum, `cnt`, `ver`, `w` | "this is what I have" |
 | `R` request | `to` (target), `a` author, `f` from, `u` up to | "target, send me these" |
 | `E` events | `evs` = list of events | events, original or forwarded |
 | `P` ping | `id` | "everyone, report your checksum" |
-| `C` checksum | `id`, `c`, `cnt`, `ver` | reply to a ping |
-| `H` state | `c`, `cnt`, `ver` | "my log changed, this is my state now" (REQ-SYNC-18) |
+| `C` checksum | `id`, `c`, `cnt`, `ver`, `w` | reply to a ping |
+| `H` state | `c`, `cnt`, `ver`, `w` | "my log changed, this is my state now" (REQ-SYNC-18) |
+
+`w` (in `S`, `C`, `H`): how many requested events the sender is still waiting for (REQ-SYNC-20).
 
 | ID | Requirement | Verified |
 | --- | --- | --- |
@@ -21,7 +23,7 @@ Transport: AceComm prefix `TBDLoot`, channel `GUILD`. Payload: AceSerializer →
 | REQ-SYNC-03 | For each author where a remote summary has a higher `n`, the client requests `local n + 1 .. remote n` from the summary's sender. | T |
 | REQ-SYNC-04 | For each author with equal `n` but a different digest, the client requests the whole range `1 .. n` (fork or chain difference). | T |
 | REQ-SYNC-05 | Only the addressed target answers a request; it sends the events it has, in batches, on GUILD so all clients benefit. Any client may forward any author's events. | T |
-| REQ-SYNC-06 | When a remote summary is behind the local one, the client answers with its own summary at most once per 30 s, so the other side can request. | T |
+| REQ-SYNC-06 | When a remote summary is behind the local one, the client answers with its own summary 1–4 s later, at most once per 10 s, so the other side can request. The answer is dropped if another client's summary with the same checksum as this client's arrives first (one answer is enough). | T, G |
 | REQ-SYNC-07 | Forwarded events are verified like original ones (hash, chain); a relay cannot alter them unnoticed. | T |
 | REQ-SYNC-08 | Starting a raid sends a summary and a ping. The Manage tab shows the sync line (REQ-SYNC-17) and lists every online player with their state and addon version. | G |
 | REQ-SYNC-09 | `SendAddonMessage` throttle results are retried by ChatThrottleLib; a failure shows in `TBDLootDB.dev.log`. | G |
@@ -31,5 +33,9 @@ Transport: AceComm prefix `TBDLoot`, channel `GUILD`. Payload: AceSerializer →
 | REQ-SYNC-14 | A client with an empty log never offers "create roster" while the marker is set or another client's summary shows events. | T, G |
 | REQ-SYNC-15 | The author of a `MEMBER_ADD` sends a summary right after it, so added players who are online catch up at once. | G |
 | REQ-SYNC-16 | This is a soft limit: the GUILD channel is readable by every guild member, so a modified addon could read the data. The user chose this over whisper-only sync (2026-12-12). | R |
-| REQ-SYNC-17 | The footer shows one sync line instead of a checksum (user, 2026-12-12: "Checksum xxxx, 0 events" confuses people): "Syncing with the guild..." until the first sync round is done (REQ-LOG-15), then "No other addon users online", "Up to date with the other player online" / "Up to date with all N online", or "Syncing: K of N online up to date". Hovering it lists each online player with their state: up to date, catching up (they lack events), has newer data (this client lacks events), different data (same count, other events). Online players are insiders (REQ-SYNC-12) heard from (summary, ping reply or `H`) in the last 11 minutes whom the guild roster doesn't show as offline. No checksum or event count is shown anywhere in the UI; the Log tab keeps the details. | T, G |
-| REQ-SYNC-18 | A few seconds after its log changed (coalesced, 3–7 s), a client sends `H` with its new state, so the others' sync lines stay right. A peer that still differs 15 s after its `H` arrived gets this client's summary (at most every 30 s), so the side that lacks events requests them. | G || REQ-SYNC-11 | Whether addon messages work inside raid instances on Forever is checked in game (G-07). If they do not, the summary at raid close and on leaving the instance catches up. | G |
+| REQ-SYNC-17 | The footer shows one sync line instead of a checksum (user, 2026-12-12: "Checksum xxxx, 0 events" confuses people): "Syncing with the guild..." until the first sync round is done (REQ-LOG-15), then "No other addon users online", "Up to date with the other player online" / "Up to date with all N online", or "Syncing: K of N online up to date". Hovering it lists each online player with their state: up to date, catching up (they lack events), has newer data (this client lacks events), different data (same count, other events). Online players are insiders (REQ-SYNC-12) heard from (summary, ping reply or `H`) in the last 11 minutes whom the guild roster doesn't show as offline. No checksum is shown anywhere in the UI. Event counts are shown only to the owner and officers (REQ-SYNC-19; user, 2026-12-12: "for officers, show how far someone is not synced up"); the Log tab keeps the details. | T, G |
+| REQ-SYNC-18 | A few seconds after its log changed (coalesced, 3–7 s), a client sends `H` with its new state, so the others' sync lines stay right. A peer whose `H` or ping reply (`C`) differs gets this client's summary 8 s later (at most every 10 s), so the side that lacks events requests them; not if the peer's event count moved in the meantime and it still waits for requested events (it is catching up), and not if another client's summary with this client's checksum arrived in the meantime. Ping replies count for the sync status whoever sent the ping. | T, G |
+| REQ-SYNC-19 | **Officer view** (user, 2026-12-12). For the owner and officers, the sync tooltip and the Manage tab show exact numbers: this client's event count and how many requested events it still waits for; for each online player their event count, the difference to this client ("118 of 140, 22 missing" / "12 more" / "same count, other events"), whether they are receiving right now (they wait for requested events and their count moved in the last 20 s) or how long their count has not moved, how long ago they were last heard, and their addon version. The footer adds "(22 to go)" while this client receives. Other players keep the plain view of REQ-SYNC-17. | T, G |
+| REQ-SYNC-20 | **No double transfers.** A client remembers each request in flight (author, up to which counter, last progress). A later summary does not request the same range again while that request still makes progress (its author's counter moved in the last 20 s); a request without progress for 20 s is dropped and may be sent again, to whoever sends the next summary; the client then sends its own summary (at most every 10 s) so the others answer. A request is done once the counter reaches its end. | T, G |
+| REQ-SYNC-21 | While the client blocks addon messages (`C_ChatInfo.InChatMessagingLockdown`, during boss encounters), sync messages wait and go out in order once it ends. | G |
+| REQ-SYNC-11 | Whether addon messages work inside raid instances on Forever is checked in game (G-07). If they do not, the summary at raid close and on leaving the instance catches up. | G |

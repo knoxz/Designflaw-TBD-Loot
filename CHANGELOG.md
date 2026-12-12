@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.13-beta (2026-12-12)
+
+- Officers and the owner now see exact sync numbers when hovering the footer sync line and in Manage → Sync: your own
+  event count, and for each online player their count and the gap ("118 of 146, 28 missing"), whether events are
+  arriving right now ("receiving, 20 to go") or how long nothing has changed, when they were last heard from, and
+  their addon version. While your own client catches up, the footer adds "(N to go)". Other players keep the plain view.
+- Catching up is faster and more reliable: a client asks for missing data once instead of from every player who
+  answers, asks again by itself if nothing arrives for 20 seconds, and answering a "Sync now" ping with different data
+  now starts the catch-up. Waits that could last up to 5 minutes are gone.
+- Sync messages sent during a boss fight wait until the fight ends instead of getting lost.
+- The debug log (`/tbd debug`) records received sync messages, to track down players who don't catch up.
+
 ## 0.1.12-beta (2026-12-12)
 
 - Loot panel next to the loot window: each item now shows its full name, a status line (best prio or free roll,

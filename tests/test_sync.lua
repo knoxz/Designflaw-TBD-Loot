@@ -138,3 +138,70 @@ T.add("REQ-SYNC-17", "peer status: only fresh, online insiders count; same, behi
     T.eq(r.list[1].ver, "1")
     T.eq(SL.PeerStatus({}, { c = "x", cnt = 0 }, { now = 1, maxAge = 660 }).online, 0)
 end)
+
+T.add("REQ-SYNC-20", "a range in flight is not requested twice while it makes progress", function()
+    local a, b = Log.New({}), Log.New({})
+    for i = 1, 6 do a:Create(A, "BIS_ADD", { item = i }, i) end
+    local pending = {}
+    local first = SL.FilterRequests(pending, b, SL.Plan(b, a:Summary()).requests, 100)
+    T.eq(#first, 1)
+    T.eq(SL.UpdatePending(pending, b, 100), 6)
+    -- a second summary (another peer) for the same range: skipped
+    T.eq(#SL.FilterRequests(pending, b, SL.Plan(b, a:Summary()).requests, 105), 0)
+    -- progress: two events arrive
+    SL.Ingest(b, { a:Get(A .. "#1"), a:Get(A .. "#2") })
+    T.eq(SL.UpdatePending(pending, b, 110), 4)
+    T.eq(#SL.FilterRequests(pending, b, SL.Plan(b, a:Summary()).requests, 125), 0, "progress at 110 keeps it alive")
+    -- no progress for 20 s: dropped as lost, may be requested again
+    local left, lost = SL.UpdatePending(pending, b, 130)
+    T.eq(left, 0); T.eq(lost, 1)
+    local again = SL.FilterRequests(pending, b, SL.Plan(b, a:Summary()).requests, 131)
+    T.eq(#again, 1); T.eq(again[1].f, 3); T.eq(again[1].u, 6)
+    -- done once the counter reaches the end
+    SL.Ingest(b, a:Range(A, 3, 6))
+    T.eq(SL.UpdatePending(pending, b, 132), 0)
+    T.eq(next(pending), nil)
+end)
+
+T.add("REQ-SYNC-20", "a larger range than the one in flight is requested", function()
+    local a, b = Log.New({}), Log.New({})
+    for i = 1, 3 do a:Create(A, "BIS_ADD", { item = i }, i) end
+    local pending = {}
+    SL.FilterRequests(pending, b, SL.Plan(b, a:Summary()).requests, 1)
+    for i = 4, 5 do a:Create(A, "BIS_ADD", { item = i }, i) end
+    local more = SL.FilterRequests(pending, b, SL.Plan(b, a:Summary()).requests, 2)
+    T.eq(#more, 1); T.eq(more[1].u, 5); T.eq(pending[A].u, 5)
+end)
+
+T.add("REQ-SYNC-19", "peer detail: counts, difference, receiving, time without change, last heard", function()
+    local now = 1000
+    local peers = {
+        [A] = SL.NotePeer(nil, { c = "y", cnt = 118, w = 22, ver = "0.1.13" }, 990),
+        [B] = SL.NotePeer(nil, { c = "z", cnt = 152 }, 900),
+    }
+    peers[A] = SL.NotePeer(peers[A], { c = "y2", cnt = 120, w = 20 }, 995) -- count moved
+    peers[B] = SL.NotePeer(peers[B], { c = "z", cnt = 152 }, 990)          -- same count again
+    local r = SL.PeerStatus(peers, { c = "x", cnt = 140 }, { now = now, maxAge = 660 })
+    local pa, pb = r.list[1], r.list[2]
+    T.eq(pa.state, "behind"); T.eq(pa.cnt, 120); T.eq(pa.diff, -20); T.eq(pa.wait, 20)
+    T.eq(pa.receiving, true); T.eq(pa.heard, 5); T.eq(pa.still, 5); T.eq(pa.ver, "0.1.13")
+    T.eq(pb.state, "ahead"); T.eq(pb.diff, 12); T.eq(pb.receiving, false); T.eq(pb.still, 100); T.eq(pb.heard, 10)
+end)
+
+T.add("REQ-SYNC-19", "a peer on an older version (no w field) still shows its counts", function()
+    local peers = { [A] = SL.NotePeer(nil, { c = "y", cnt = 100, ver = "0.1.12" }, 950) }
+    local p = SL.PeerStatus(peers, { c = "x", cnt = 140 }, { now = 1000, maxAge = 660 }).list[1]
+    T.eq(p.state, "behind"); T.eq(p.diff, -40); T.eq(p.wait, 0); T.eq(p.receiving, false); T.eq(p.still, 50)
+    -- a very old entry without movedAt or count
+    local q = SL.PeerStatus({ [B] = { c = "y", at = 990 } }, { c = "x", cnt = 5 }, { now = 1000, maxAge = 660 }).list[1]
+    T.eq(q.state, "differs"); T.eq(q.cnt, nil); T.eq(q.still, 10)
+end)
+
+T.add("REQ-SYNC-18", "heal a differing peer, but not while it is catching up", function()
+    local before = { c = "y", cnt = 100, w = 40 }
+    T.eq(SL.ShouldHeal(before, { c = "y2", cnt = 110, w = 30 }, "x"), false, "moving and waiting")
+    T.eq(SL.ShouldHeal(before, { c = "y", cnt = 100, w = 40 }, "x"), true, "stuck")
+    T.eq(SL.ShouldHeal(before, { c = "y2", cnt = 110 }, "x"), true, "moved but waits for nothing (older version or done)")
+    T.eq(SL.ShouldHeal(before, { c = "x", cnt = 140 }, "x"), false, "caught up")
+    T.eq(SL.ShouldHeal(nil, nil, "x"), false)
+end)

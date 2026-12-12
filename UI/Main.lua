@@ -265,15 +265,55 @@ function UI.IsShown() return frame and frame:IsShown() end
 -- REQ-SYNC-17: one line on how this client compares with the other online addon users; no checksums.
 local STATE_COLOR = { same = "good", behind = "warn", ahead = "warn", differs = "bad" }
 
+UI.SYNC_COLOR = STATE_COLOR
+
+-- REQ-SYNC-19: "45 s" / "3 min"
+local function duration(sec)
+    sec = math.max(0, math.floor(sec or 0))
+    if sec < 120 then return L.SYNC_SEC:format(sec) end
+    return L.SYNC_MIN:format(math.floor(sec / 60))
+end
+
+-- REQ-SYNC-19: officer detail for one peer of Sync.Status(): counts, progress, last heard.
+function UI.SyncDetail(p)
+    local parts = {}
+    if p.state == "same" then
+        if p.cnt then parts[1] = L.SYNC_D_same:format(p.cnt) end
+    elseif p.state == "behind" and p.cnt then
+        parts[1] = L.SYNC_D_behind:format(p.cnt, p.cnt - p.diff, -p.diff)
+    elseif p.state == "ahead" and p.cnt then
+        parts[1] = L.SYNC_D_ahead:format(p.cnt, p.diff)
+    elseif p.state == "differs" then
+        parts[1] = L.SYNC_D_differs
+    end
+    if p.state ~= "same" then
+        if p.receiving then
+            parts[#parts + 1] = Theme.Color("good", L.SYNC_RECEIVING:format(p.wait))
+        else
+            parts[#parts + 1] = Theme.Color("warn", L.SYNC_STILL:format(duration(p.still)))
+        end
+    end
+    parts[#parts + 1] = Theme.Color("dim", L.SYNC_HEARD:format(duration(p.heard)))
+    return table.concat(parts, " · ")
+end
+
+-- REQ-SYNC-19: this client's own count and what it still waits for.
+function UI.SyncMine(st)
+    local s = L.SYNC_MINE:format(st.cnt or 0)
+    if (st.wait or 0) > 0 then s = s .. " · " .. Theme.Color("good", L.SYNC_RECEIVING:format(st.wait)) end
+    return s
+end
+
 function UI.SyncText()
     if not Store.ready then return Theme.Color("warn", L.WAITING_SYNC) end
     local st = ns.Sync.Status()
     if not st then return "" end
-    if st.online == 0 then return Theme.Color("dim", L.SYNC_ALONE) end
+    local togo = (Store.IsStaff() and (st.wait or 0) > 0) and ("  " .. L.SYNC_TO_GO:format(st.wait)) or "" -- REQ-SYNC-19
+    if st.online == 0 then return Theme.Color("dim", L.SYNC_ALONE) .. togo end
     if st.same == st.online then
-        return Theme.Color("good", st.online == 1 and L.SYNC_ONE or L.SYNC_ALL:format(st.online))
+        return Theme.Color("good", st.online == 1 and L.SYNC_ONE or L.SYNC_ALL:format(st.online)) .. togo
     end
-    return Theme.Color("warn", L.SYNC_SOME:format(st.same, st.online))
+    return Theme.Color("warn", L.SYNC_SOME:format(st.same, st.online)) .. togo
 end
 
 function UI.SyncTooltip(owner)
@@ -281,6 +321,8 @@ function UI.SyncTooltip(owner)
     if not st then return end
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
     GameTooltip:SetText(L.SYNC_TIP_TITLE, 1, 1, 1)
+    local staff = Store.IsStaff() -- REQ-SYNC-19
+    if staff then GameTooltip:AddLine(UI.SyncMine(st), 0.8, 0.8, 0.9) end
     if st.online == 0 then
         GameTooltip:AddLine(L.SYNC_TIP_ALONE, 0.8, 0.8, 0.9, true)
     else
@@ -288,6 +330,7 @@ function UI.SyncTooltip(owner)
         for _, p in ipairs(st.list) do
             local state = Theme.Color(STATE_COLOR[p.state], L["SYNC_STATE_" .. p.state])
             GameTooltip:AddDoubleLine(UI.Name(p.name), state, text[1], text[2], text[3])
+            if staff then GameTooltip:AddLine("   " .. UI.SyncDetail(p), 0.7, 0.7, 0.8) end
         end
         if st.same < st.online then GameTooltip:AddLine(L.SYNC_TIP_HINT, 0.6, 0.6, 0.7, true) end
     end

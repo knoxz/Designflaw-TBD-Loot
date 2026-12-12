@@ -246,6 +246,36 @@ do
 end
 assert(ns.Store.Author("ROSTER_CREATE", { guild = "TBD" }))
 ns.UI.Show("bis")
+-- REQ-SYNC-19: officers see counts and progress in the tooltip and the Manage tab
+do
+    local L = ns.L
+    local c, cnt = ns.Store.Log():Checksum()
+    local now = ns.Env.Now()
+    ns.Sync.peers = {
+        ["Bert Beta"] = { c = "old", cnt = cnt - 3, w = 3, ver = ns.VERSION, at = now, movedAt = now - 2 },
+        ["Cara Gamma"] = { c = "older", cnt = cnt - 5, ver = "0.1.12", at = now - 30 }, -- older addon: no w
+    }
+    local realStatus = ns.Sync.Status
+    ns.Sync.Status = function() -- both count as insiders here
+        local st = ns.SyncLogic.PeerStatus(ns.Sync.peers, { c = c, cnt = cnt }, { now = now, maxAge = 660 })
+        st.cnt, st.wait = cnt, 0
+        return st
+    end
+    tip = {}
+    G.TBDLootFrame.statusHit.scripts.OnEnter(G.TBDLootFrame.statusHit)
+    local all = table.concat(tip, " / ")
+    assert(all:find(L.SYNC_MINE:format(cnt), 1, true), "own count: " .. all)
+    assert(all:find(L.SYNC_D_behind:format(cnt - 3, cnt, 3), 1, true), "missing count: " .. all)
+    assert(all:find(L.SYNC_RECEIVING:format(3), 1, true), "receiving: " .. all)
+    assert(all:find(L.SYNC_STILL:format(L.SYNC_SEC:format(30)), 1, true), "old version, no change: " .. all)
+    ns.UI.Show("raid")
+    local mf = ns.UI.pages.raid.frame
+    assert(mf.peers.text:find("Cara Gamma", 1, true) and mf.peers.text:find(L.SYNC_D_behind:format(cnt - 5, cnt, 5), 1, true),
+        "manage tab: " .. tostring(mf.peers.text))
+    assert(mf.syncState.text:find(L.SYNC_MINE:format(cnt), 1, true), "manage own line: " .. tostring(mf.syncState.text))
+    ns.Sync.Status = realStatus
+    ns.Sync.peers = {}
+end
 assert(not bf.noRoster.shown and bf.add.shown and bf.edit.shown and bf.list.shown and bf.title.shown,
     "page content back once a roster exists")
 assert(nav.raid.shown, "owner sees Manage")

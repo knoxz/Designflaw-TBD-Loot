@@ -80,7 +80,7 @@ function Store.SetTestMode(on)
     Store.ready, Store.remoteHasLog = false, false
     if realGuild then Store.SelectGuild(realGuild) end
     if ns.Sync then
-        ns.Sync.peers = {}
+        ns.Sync.peers, ns.Sync.pending = {}, {}
         C_Timer.After(1, ns.Sync.SendSummary)
     end
     C_Timer.After(10, Store.SetReady)
