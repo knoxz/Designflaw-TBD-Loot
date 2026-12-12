@@ -126,7 +126,7 @@ def line(text, f, baseline, fill, spacing):
 
 SUB = lerp(ACCENT, ACCENT2, 0.35)
 line("DESIGNFLAW", bahn(0.07, "SemiBold"), 0.69, SUB, S * 0.03)
-line("<TBD>", bahn(0.16, "Bold"), 0.86, TITLE, S * 0.015)
+line("TBD", bahn(0.16, "Bold"), 0.86, TITLE, S * 0.02)
 line("LOOT", bahn(0.07, "SemiBold"), 0.95, SUB, S * 0.045)
 
 glow_mask = txt.getchannel("A").filter(ImageFilter.GaussianBlur(28))
