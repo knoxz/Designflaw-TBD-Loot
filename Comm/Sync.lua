@@ -49,20 +49,54 @@ function Sync.SendSummary()
     local log = Store.Log()
     if not log then return end
     local c, cnt = log:Checksum()
-    send({ t = "S", sum = log:Summary(), c = c, cnt = cnt })
+    send({ t = "S", sum = log:Summary(), c = c, cnt = cnt, ver = ns.VERSION })
+    Sync.announced = c
     Sync.summarySentAt = Sync.summarySentAt or GetTime()
 end
 
--- REQ-SYNC-08
+-- REQ-SYNC-08: every online insider answers with its state; replies land in Sync.peers.
 function Sync.Ping()
     local log = Store.Log()
     if not log then return end
     Sync.pingId = tostring(Env.Now()) .. math.random(1000, 9999)
-    Sync.peers = {}
-    local c, cnt = log:Checksum()
-    Sync.peers[Env.Me()] = { c = c, cnt = cnt, ver = ns.VERSION, at = Env.Now() }
     send({ t = "P", id = Sync.pingId })
     Env.Fire("TBD_SYNC")
+end
+
+local function notePeer(sender, msg)
+    Sync.peers[sender] = { c = msg.c, cnt = msg.cnt, ver = msg.ver or (Sync.peers[sender] or {}).ver, at = Env.Now() }
+    Env.Fire("TBD_SYNC")
+end
+
+-- REQ-SYNC-18: after the local log changed, tell the others the new state (coalesced, a few seconds later),
+-- so their sync status stays right without a full summary.
+local announcePending = false
+local function announce()
+    announcePending = false
+    local log = Store.Log()
+    if not log then return end
+    local c, cnt = log:Checksum()
+    if c == Sync.announced then return end
+    Sync.announced = c
+    send({ t = "H", c = c, cnt = cnt, ver = ns.VERSION })
+end
+
+Env.On("TBD_STATE", function()
+    if announcePending or not Store.Log() or not Sync.started then return end
+    announcePending = true
+    C_Timer.After(3 + math.random() * 4, announce)
+end)
+
+-- A peer that still differs a while after its state arrived gets our summary, so the side that lacks
+-- events requests them (at most every 30 s).
+local lastHeal = 0
+local function healLater(sender)
+    C_Timer.After(15, function()
+        local p, log = Sync.peers[sender], Store.Log()
+        if not p or not log or p.c == (log:Checksum()) or GetTime() - lastHeal < 30 then return end
+        lastHeal = GetTime()
+        Sync.SendSummary()
+    end)
 end
 
 local handlers = {}
@@ -88,9 +122,13 @@ handlers.S = function(msg, sender)
     end
     if #plan.requests == 0 then Store.SetReady() end
     local c = log:Checksum()
-    Sync.peers[sender] = Sync.peers[sender] or {}
-    Sync.peers[sender].c, Sync.peers[sender].cnt, Sync.peers[sender].at = msg.c, msg.cnt, Env.Now()
+    notePeer(sender, msg)
     if msg.c == c then Store.SetReady() end
+end
+
+handlers.H = function(msg, sender) -- REQ-SYNC-18
+    notePeer(sender, msg)
+    if msg.c ~= (Store.Log():Checksum()) then healLater(sender) end
 end
 
 -- REQ-SYNC-12: serve only between insiders.
@@ -118,9 +156,8 @@ handlers.P = function(msg, sender)
 end
 
 handlers.C = function(msg, sender)
-    if msg.id ~= Sync.pingId or not serves(sender) then return end
-    Sync.peers[sender] = { c = msg.c, cnt = msg.cnt, ver = msg.ver, at = Env.Now() }
-    Env.Fire("TBD_SYNC")
+    if not Sync.pingId or msg.id ~= Sync.pingId or not serves(sender) then return end
+    notePeer(sender, msg)
 end
 
 local function onComm(prefix, payload, channel, senderRaw)
@@ -138,6 +175,7 @@ local function onComm(prefix, payload, channel, senderRaw)
 end
 
 function Sync.Start()
+    Sync.started = true
     comm:RegisterComm(PREFIX, onComm)
     -- REQ-SYNC-02
     C_Timer.After(10, Sync.SendSummary)
@@ -145,9 +183,14 @@ function Sync.Start()
     C_Timer.NewTicker(300, Sync.SendSummary)
 end
 
+-- REQ-SYNC-17: how the other online insiders compare with this client; nil without a log.
+-- A peer counts as online for 11 minutes after its last message (summaries come every 5).
+Sync.PEER_MAX_AGE = 660
 function Sync.Status()
     local log = Store.Log()
     if not log then return nil end
     local c, cnt = log:Checksum()
-    return c, cnt
+    return SL.PeerStatus(Sync.peers, { c = c, cnt = cnt }, {
+        now = Env.Now(), maxAge = Sync.PEER_MAX_AGE, online = Env.GuildOnline, serves = serves,
+    })
 end

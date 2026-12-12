@@ -2,7 +2,7 @@
 local _, ns = ...
 local Env, Store, Q, L = ns.Env, ns.Store, ns.Query, ns.L
 
-local Raid = { dirty = true, prompted = false }
+local Raid = { dirty = true }
 ns.Raid = Raid
 
 -- A raid group; in test mode also a party or solo (REQ-TEST-03).
@@ -70,6 +70,36 @@ function Raid.StaffNames()
     return out
 end
 
+-- REQ-RAID-11: the start prompt needs a real raid group (never a party or solo, also in test mode) with at
+-- least minGuild guild members. Test mode lowers minGuild for attendance only: its prompt keeps the default (15).
+function Raid.PromptThreshold(S)
+    if Store.TestMode() then return ns.Rules.SETTINGS.minGuild.default end
+    return Q.Setting(S, "minGuild")
+end
+
+function Raid.ShouldPrompt(S, guildMembers)
+    return IsInRaid() and not S.activeRaid and guildMembers >= Raid.PromptThreshold(S)
+end
+
+-- REQ-RAID-11: once per raid group. The mark is kept per character in SavedVariables, so /reload or a
+-- relog inside the same group doesn't ask again; it is cleared only when the character is in no raid group.
+local function promptMarks()
+    local ui = Store.DB() and Store.DB().ui
+    if not ui then return nil end
+    ui.raidPrompted = ui.raidPrompted or {}
+    return ui.raidPrompted
+end
+
+function Raid.Prompted()
+    local marks, me = promptMarks(), Env.Me()
+    return marks ~= nil and me ~= nil and marks[me] == true
+end
+
+function Raid.SetPrompted(on)
+    local marks, me = promptMarks(), Env.Me()
+    if marks and me then marks[me] = on or nil end
+end
+
 function Raid.Start()
     local ev = Store.Author("RAID_START", { mode = Raid.LootMode(), lead = Raid.LootLead() })
     if ev then
@@ -97,17 +127,17 @@ function Raid.Scan()
     local S = Store.State()
     if not S.roster or not Store.ready or not Raid.InRaidGroup() then return end
     local members = Raid.GuildMembersInGroup()
-    local enough = #members >= Q.Setting(S, "minGuild")
-    if not enough then return end
-
     if not S.activeRaid then
         -- REQ-RAID-11
-        if Store.IsStaff() and not Raid.prompted then
-            Raid.prompted = true
+        if Store.IsStaff() and not Raid.Prompted() and Raid.ShouldPrompt(S, #members) then
+            Raid.SetPrompted(true)
             ns.UI.Confirm(ns.L.START_RAID_PROMPT:format(#members), Raid.Start)
         end
         return
     end
+    -- a raid running in this group (started by hand or by someone else) counts as asked: closing it brings no prompt
+    if IsInRaid() then Raid.SetPrompted(true) end
+    if #members < Q.Setting(S, "minGuild") then return end -- REQ-RAID-05
 
     local raid = S.raids[S.activeRaid]
     local me = Env.Me()
@@ -129,7 +159,7 @@ end
 
 Env.On("GROUP_ROSTER_UPDATE", function()
     Raid.dirty = true
-    if not Raid.InRaidGroup() then Raid.prompted = false end
+    if not IsInRaid() then Raid.SetPrompted(false) end -- the prompt comes again in the next raid group
 end)
 Env.On("PLAYER_REGEN_ENABLED", function()
     if Raid.dirty then C_Timer.After(1, Raid.Scan) end
@@ -149,6 +179,9 @@ Env.On("TBD_STATE", function()
 end)
 
 function Raid.Init()
+    -- logged in outside any raid group (left it while offline): ask again next time. Checked a little
+    -- later, because the group may not be known yet right after login.
+    C_Timer.After(10, function() if not IsInRaid() then Raid.SetPrompted(false) end end)
     C_Timer.NewTicker(15, function()
         if Raid.dirty then Raid.Scan() end
     end)

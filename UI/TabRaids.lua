@@ -39,16 +39,21 @@ local function resolveMember(text)
 end
 
 -- REQ-UI-12: epic or better, anything someone listed, and anything whose quality is not known yet.
-local function shown(c)
+-- REQ-TEST-09: test mode lowers the bar to the minQuality setting (greens and blues from dungeons).
+local function minShown(S)
+    return Store.TestMode() and Q.Setting(S, "minQuality") or EPIC
+end
+
+local function shown(c, min)
     if #(c.wanted or {}) > 0 then return true end
     local q = Env.ItemQuality(c.item)
-    return q == nil or q >= EPIC
+    return q == nil or q >= min
 end
 
 local function visibleLoot(S, raidId)
-    local out = {}
+    local out, min = {}, minShown(S)
     for _, c in ipairs(Q.RaidLoot(S, raidId)) do
-        if shown(c) then out[#out + 1] = c end
+        if shown(c, min) then out[#out + 1] = c end
     end
     return out
 end
@@ -387,6 +392,7 @@ local function refresh(f)
         y = y + 32
     end
     f.noLoot:SetShown(#loot == 0)
+    f.noLoot:SetText(Store.TestMode() and L.NO_LOOT_TEST or L.NO_LOOT)
     if #loot == 0 then
         at(f.noLoot)
         y = y + 22

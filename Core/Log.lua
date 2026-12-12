@@ -41,6 +41,7 @@ function Log:_track(ev)
     if (self.maxN[ev.a] or 0) < ev.n then self.maxN[ev.a] = ev.n end
     if self.lamport < ev.l then self.lamport = ev.l end -- REQ-LOG-03
     self.sorted = nil
+    self.checksum = nil
     self.digests = nil
 end
 
@@ -111,9 +112,12 @@ function Log:Count() return #self:Sorted() end
 -- REQ-LOG-13
 function Log:Checksum()
     local list = self:Sorted()
-    local hs = {}
-    for i = 1, #list do hs[i] = list[i].h end
-    return ns.Hash(concat(hs)), #list
+    if not self.checksum then -- cleared with the sorted list whenever an event is added
+        local hs = {}
+        for i = 1, #list do hs[i] = list[i].h end
+        self.checksum = ns.Hash(concat(hs))
+    end
+    return self.checksum, #list
 end
 
 -- Highest contiguous counter of an author and the digest of events 1..n.

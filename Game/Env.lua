@@ -146,23 +146,31 @@ end
 
 -- Canonical names of the player's guild roster, cached for 60 s (empty until the client has loaded it).
 -- The scan also learns every member's class, offline members included.
-local guildNames, guildScanned = {}, nil
+local guildNames, guildOnline, guildScanned = {}, {}, nil
 function Env.GuildNames(force)
     if force or not guildScanned or GetTime() - guildScanned > 60 then
         guildScanned = GetTime()
-        guildNames = {}
+        guildNames, guildOnline = {}, {}
         local n = GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers() or 0
         for i = 1, n do
-            local name, _, _, _, _, _, _, _, _, _, classFile = GetGuildRosterInfo(i)
+            local name, _, _, _, _, _, _, _, online, _, classFile = GetGuildRosterInfo(i)
             local full = Env.Normalize(name)
             if full then
                 guildNames[#guildNames + 1] = full
+                if Env.Readable(online) then guildOnline[full] = online and true or false end
                 Env.LearnClass(full, classFile)
             end
         end
         classesDone()
     end
     return guildNames
+end
+
+-- Whether a guild member is online per the last guild roster scan; nil while the roster is not loaded
+-- or the name is not in it (REQ-SYNC-17).
+function Env.GuildOnline(name)
+    Env.GuildNames()
+    return guildOnline[name]
 end
 
 -- the guild roster arrives after login and changes over time: rescan at most every 10 s
@@ -264,8 +272,9 @@ local QUALITY_BY_COLOR = {
     ["9d9d9d"] = 0, ["ffffff"] = 1, ["1eff00"] = 2, ["0070dd"] = 3, ["a335ee"] = 4, ["ff8000"] = 5,
 }
 
+-- Quality from an item link or an item ID (the log stores IDs).
 function Env.ItemQuality(link)
-    local id = Env.ItemIDFromLink(link)
+    local id = type(link) == "number" and link or Env.ItemIDFromLink(link)
     if id and C_Item and C_Item.GetItemQualityByID then
         local q = C_Item.GetItemQualityByID(id)
         if q then return q end

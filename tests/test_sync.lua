@@ -113,3 +113,28 @@ T.add("REQ-SYNC-13 REQ-SYNC-14", "outsider detection and when a roster may be cr
     w:ev(T.OWNER, "ROSTER_DELETE")
     T.eq(SL.MayCreateRoster(w:state(), 4, true, true), true, "deleted roster with a full log")
 end)
+
+T.add("REQ-SYNC-17", "peer status: only fresh, online insiders count; same, behind, ahead, differs", function()
+    local peers = {
+        [A] = { c = "x", cnt = 5, ver = "1", at = 1000 },             -- same
+        [B] = { c = "y", cnt = 3, at = 1000 },                        -- behind me
+        ["Cara Gamma"] = { c = "z", cnt = 7, at = 1000 },             -- ahead of me
+        ["Dora Delta"] = { c = "w", cnt = 5, at = 1000 },             -- same count, other data
+        ["Emil Old"] = { c = "x", cnt = 5, at = 1000 - 700 },         -- not heard from: gone
+        ["Finn Off"] = { c = "x", cnt = 5, at = 1000 },               -- guild roster says offline
+        ["Gina Out"] = { c = "x", cnt = 5, at = 1000 },               -- not an insider
+        ["Hugo Ping"] = { at = 1000 },                                -- no checksum yet
+    }
+    local r = SL.PeerStatus(peers, { c = "x", cnt = 5 }, {
+        now = 1000, maxAge = 660,
+        online = function(n) if n == "Finn Off" then return false end return nil end,
+        serves = function(n) return n ~= "Gina Out" end,
+    })
+    T.eq(r.online, 4)
+    T.eq(r.same, 1)
+    local states = {}
+    for _, p in ipairs(r.list) do states[#states + 1] = p.name .. "=" .. p.state end
+    T.eq(table.concat(states, ","), "Anna Alpha=same,Bert Beta=behind,Cara Gamma=ahead,Dora Delta=differs")
+    T.eq(r.list[1].ver, "1")
+    T.eq(SL.PeerStatus({}, { c = "x", cnt = 0 }, { now = 1, maxAge = 660 }).online, 0)
+end)

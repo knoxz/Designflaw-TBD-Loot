@@ -154,6 +154,14 @@ local function build()
     W.Fill(footer, "header", 1)
     frame.status = W.Text(footer, 11, "dim")
     frame.status:SetPoint("LEFT", 12, 0)
+    -- hovering the sync line lists the online players and their state (REQ-SYNC-17)
+    local hit = CreateFrame("Frame", nil, footer)
+    hit:SetPoint("TOPLEFT", frame.status, "TOPLEFT", -4, 6)
+    hit:SetPoint("BOTTOMRIGHT", frame.status, "BOTTOMRIGHT", 4, -6)
+    hit:EnableMouse(true)
+    hit:SetScript("OnEnter", function(self) UI.SyncTooltip(self) end)
+    hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.statusHit = hit
 
     UI.ScaleGrip(frame)
 
@@ -254,6 +262,42 @@ end
 
 function UI.IsShown() return frame and frame:IsShown() end
 
+-- REQ-SYNC-17: one line on how this client compares with the other online addon users; no checksums.
+local STATE_COLOR = { same = "good", behind = "warn", ahead = "warn", differs = "bad" }
+
+function UI.SyncText()
+    if not Store.ready then return Theme.Color("warn", L.WAITING_SYNC) end
+    local st = ns.Sync.Status()
+    if not st then return "" end
+    if st.online == 0 then return Theme.Color("dim", L.SYNC_ALONE) end
+    if st.same == st.online then
+        return Theme.Color("good", st.online == 1 and L.SYNC_ONE or L.SYNC_ALL:format(st.online))
+    end
+    return Theme.Color("warn", L.SYNC_SOME:format(st.same, st.online))
+end
+
+function UI.SyncTooltip(owner)
+    local st = ns.Sync.Status()
+    if not st then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+    GameTooltip:SetText(L.SYNC_TIP_TITLE, 1, 1, 1)
+    if st.online == 0 then
+        GameTooltip:AddLine(L.SYNC_TIP_ALONE, 0.8, 0.8, 0.9, true)
+    else
+        local text = Theme.C.text
+        for _, p in ipairs(st.list) do
+            local state = Theme.Color(STATE_COLOR[p.state], L["SYNC_STATE_" .. p.state])
+            GameTooltip:AddDoubleLine(UI.Name(p.name), state, text[1], text[2], text[3])
+        end
+        if st.same < st.online then GameTooltip:AddLine(L.SYNC_TIP_HINT, 0.6, 0.6, 0.7, true) end
+    end
+    GameTooltip:Show()
+end
+
+local function refreshStatus()
+    frame.status:SetText(UI.SyncText())
+end
+
 function UI.Refresh()
     if not frame or not frame:IsShown() then return end
     local S = Store.State()
@@ -262,10 +306,7 @@ function UI.Refresh()
     local chip = S.activeRaid and ("» " .. L.TAB_RAID) or ""
     if Store.TestMode() then chip = Theme.Color("warn", L.TEST_MODE) .. (chip ~= "" and ("  " .. chip) or "") end -- REQ-TEST-04
     frame.chip:SetText(chip)
-    local c, cnt = ns.Sync.Status()
-    local status = c and L.CHECKSUM:format(c, cnt) or ""
-    if not Store.ready then status = status .. "  ·  " .. Theme.Color("warn", L.WAITING_SYNC) end
-    frame.status:SetText(status)
+    refreshStatus()
     layoutNav()
     if current and not visible(current) then return UI.Show("bis") end -- lost staff rights (REQ-UI-17)
     local page = UI.pages[current]
@@ -276,6 +317,8 @@ Env.On("TBD_STATE", UI.Refresh)
 Env.On("TBD_SYNC", UI.Refresh)
 Env.On("TBD_LOOT", UI.Refresh)
 Env.On("TBD_CLASSES", UI.Refresh)
+-- players who log off drop out of the sync line without any message: redraw it now and then
+C_Timer.NewTicker(30, function() if frame and frame:IsShown() then refreshStatus() end end)
 
 -- Shared bits for pages ------------------------------------------------
 
@@ -379,6 +422,28 @@ function UI.PrioTooltip(owner, info)
     GameTooltip:Show()
 end
 
+-- While the notice covers a page, the page's own frames and regions are hidden so nothing behind it shows
+-- or takes clicks (REQ-UI-14). Only what was shown is hidden, and only that comes back; the page's refresh
+-- then sets the real state.
+local function coverPage(f, cover)
+    local hidden = f.noRoster.hidden
+    if cover then
+        local function hide(obj)
+            if obj ~= f.noRoster and obj:IsShown() then
+                obj:Hide()
+                hidden[#hidden + 1] = obj
+            end
+        end
+        for _, child in ipairs({ f:GetChildren() }) do hide(child) end
+        for _, region in ipairs({ f:GetRegions() }) do hide(region) end
+    else
+        for i = #hidden, 1, -1 do
+            hidden[i]:Show()
+            hidden[i] = nil
+        end
+    end
+end
+
 -- Shown on a page while no roster exists, or to outsiders (REQ-UI-14); returns true if the page should stop drawing.
 -- outsiderOnly: pages that may draw without a roster (the log) block only outsiders.
 function UI.NoRoster(f, outsiderOnly)
@@ -387,7 +452,11 @@ function UI.NoRoster(f, outsiderOnly)
         f.noRoster = CreateFrame("Frame", nil, f)
         f.noRoster:SetAllPoints()
         f.noRoster:SetFrameLevel(f:GetFrameLevel() + 20)
-        W.Fill(f.noRoster, "frame", 0.96)
+        f.noRoster:EnableMouse(true) -- swallow clicks and the wheel even if something is left behind it
+        f.noRoster:EnableMouseWheel(true)
+        f.noRoster:SetScript("OnMouseWheel", function() end)
+        f.noRoster.hidden = {}
+        W.Fill(f.noRoster, "frame", 1)
         local text = W.Text(f.noRoster, 14, "text", "CENTER")
         text:SetPoint("CENTER", 0, 30)
         f.noRoster.text = text
@@ -401,6 +470,7 @@ function UI.NoRoster(f, outsiderOnly)
     local mayCreate = Store.MayCreateRoster()
     local show = outsider or (not S.roster and not outsiderOnly)
     f.noRoster:SetShown(show)
+    coverPage(f, show)
     if show then
         if not guild then
             f.noRoster.text:SetText(L.NO_GUILD)

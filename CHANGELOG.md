@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.11-beta (2026-12-12)
+
+- The footer no longer shows "Checksum …, N events". It now says whether you are up to date with the other addon
+  users online ("Up to date with all 3 online", "Syncing: 2 of 3 online up to date"). Hover it to see each player's
+  state. The Manage tab shows the same, with each player's addon version.
+- Clients tell each other a few seconds after their data changes, so the sync status stays current.
+- The "start a raid?" prompt only comes in a real raid group with 15 or more guild members (also in test mode,
+  where it used to pop up solo) and only once per raid group: after Yes or No it stays quiet until you leave the
+  group, also across `/reload`. Raids can still be started from the Manage tab at any time.
+- "No roster exists" and "not on the roster" notices now cover the whole tab: the buttons behind them are hidden and
+  can no longer be clicked.
+- Test mode: the Raids tab shows greens and blues (from the quality setting up), not only epics.
+- Raids tab: items whose quality is known are now filtered correctly (previously every item showed).
+
 ## 0.1.10-beta (2026-12-12)
 
 First public beta for WoW Forever (1.60.x).

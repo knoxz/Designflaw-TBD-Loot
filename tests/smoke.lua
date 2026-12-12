@@ -6,7 +6,8 @@ local now = 1765000000
 local frames = {}
 
 local function newObject(kind)
-    local o = { __kind = kind, scripts = {}, events = {}, shown = true, text = "", w = 100, h = 100, enabled = true }
+    local o = { __kind = kind, scripts = {}, events = {}, shown = true, text = "", w = 100, h = 100, enabled = true,
+        children = {}, regions = {} }
     local methods = {
         SetScript = function(self, name, fn) self.scripts[name] = fn end,
         GetScript = function(self, name) return self.scripts[name] end,
@@ -37,8 +38,14 @@ local function newObject(kind)
         GetLeft = function() return 100 end,
         GetTop = function() return 700 end,
         GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end,
-        CreateTexture = function() return newObject("Texture") end,
-        CreateFontString = function() return newObject("FontString") end,
+        CreateTexture = function(self)
+            local r = newObject("Texture"); self.regions[#self.regions + 1] = r; return r
+        end,
+        CreateFontString = function(self)
+            local r = newObject("FontString"); self.regions[#self.regions + 1] = r; return r
+        end,
+        GetChildren = function(self) return unpack(self.children) end,
+        GetRegions = function(self) return unpack(self.regions) end,
         RegisterEvent = function(self, e) self.events[e] = true end,
         IsItemEmpty = function() return false end,
         ContinueOnItemLoad = function(self, fn) fn() end,
@@ -54,9 +61,10 @@ local function newObject(kind)
 end
 
 local G = _G
-G.CreateFrame = function(kind, name)
+G.CreateFrame = function(kind, name, parent)
     local f = newObject(kind)
     if name then G[name] = f end
+    if type(parent) == "table" and parent.children then parent.children[#parent.children + 1] = f end
     frames[#frames + 1] = f
     return f
 end
@@ -103,10 +111,11 @@ G.RAID_CLASS_COLORS = {
 -- Like Forever (checked in game 2026-12-12): no GetItemInfo/GetItemIcon/GetLootMethod globals,
 -- C_Item links without colour codes.
 G.GetItemInfo, G.GetItemIcon, G.GetLootMethod = nil, nil, nil
+local itemQuality = {} -- item id -> quality; everything else is epic
 G.C_Item = {
     GetItemInfo = function(id) return "Item " .. id, "|Hitem:" .. id .. "::::::::27:1482:::::::::|h[Item " .. id .. "]|h", 4 end,
     GetItemIconByID = function() return 134400 end,
-    GetItemQualityByID = function() return 4 end,
+    GetItemQualityByID = function(id) return itemQuality[id] or 4 end,
 }
 G.C_PartyInfo = { GetLootMethod = function() return 3 end }
 G.Enum = { LootMethod = { Masterlooter = 2 } }
@@ -200,8 +209,45 @@ local nav = G.TBDLootFrame.nav
 assert(not nav.raid.shown and not ns.UI.Visible("raid"), "no Manage tab without a roster (REQ-UI-17)")
 ns.UI.Show("raid")
 assert(ns.UI.pages.bis.frame.shown and not ns.UI.pages.raid.frame.shown, "hidden page falls back to My BiS")
+-- REQ-UI-14: the notice hides the page behind it, so its buttons can't be seen or clicked
+local bf = ns.UI.pages.bis.frame
+assert(bf.noRoster.shown and not bf.add.shown and not bf.edit.shown and not bf.list.shown and not bf.title.shown,
+    "page content hidden behind the no-roster notice")
+for _, key in ipairs(ns.UI.order) do
+    local pf = ns.UI.pages[key].frame
+    if pf.noRoster and pf.noRoster.shown then
+        for _, c in ipairs(pf.children) do assert(c == pf.noRoster or not c.shown, "covered: " .. key) end
+    end
+end
+-- REQ-SYNC-17: the footer shows the sync state with the online players, never a checksum
+do
+    local footer = G.TBDLootFrame.status
+    local L = ns.L
+    ns.UI.Refresh()
+    assert(footer.text:find(L.SYNC_ALONE, 1, true), "alone: " .. footer.text)
+    local c, cnt = ns.Store.Log():Checksum()
+    local now = ns.Env.Now()
+    ns.Sync.peers = {
+        ["Bert Beta"] = { c = c, cnt = cnt, ver = ns.VERSION, at = now },
+        ["Cara Gamma"] = { c = "old", cnt = cnt - 1, at = now },
+        ["Design Frost"] = { c = c, cnt = cnt, at = now }, -- offline in the guild roster: not counted
+        ["Emil Gone"] = { c = c, cnt = cnt, at = now - 700 }, -- silent for too long: not counted
+    }
+    ns.UI.Refresh()
+    assert(footer.text:find(L.SYNC_SOME:format(1, 2), 1, true), "1 of 2: " .. footer.text)
+    assert(not footer.text:find(c, 1, true), "no checksum in the footer")
+    G.TBDLootFrame.statusHit.scripts.OnEnter(G.TBDLootFrame.statusHit)
+    assert(#tip == 4 and tip[2]:find("Bert Beta", 1, true) and tip[2]:find(L.SYNC_STATE_same, 1, true)
+        and tip[3]:find(L.SYNC_STATE_behind, 1, true) and tip[4] == L.SYNC_TIP_HINT, "sync tooltip: " .. table.concat(tip, " / "))
+    ns.Sync.peers["Cara Gamma"] = nil
+    ns.UI.Refresh()
+    assert(footer.text:find(L.SYNC_ONE, 1, true), "one other, in sync: " .. footer.text)
+    ns.Sync.peers = {}
+end
 assert(ns.Store.Author("ROSTER_CREATE", { guild = "TBD" }))
 ns.UI.Show("bis")
+assert(not bf.noRoster.shown and bf.add.shown and bf.edit.shown and bf.list.shown and bf.title.shown,
+    "page content back once a roster exists")
 assert(nav.raid.shown, "owner sees Manage")
 -- REQ-UI-18: drag the grip to 120 %, right-click back to 100 %, /tbd scale 80
 do
@@ -448,6 +494,12 @@ assert(#ns.Query.RaidLoot(ns.Store.State(), rid) == 2 and rf.loot[2]:IsShown() ~
 local addedRow = rf.loot[1].icon.item == 12345 and rf.loot[1] or rf.loot[2]
 assert(addedRow.icon.item == 12345 and addedRow.line2.text:find(ns.L.WANTED_BY_NOBODY, 1, true), "no-list item marked")
 assert(addedRow.line2.text:find(ns.L.ADDED_BY:format(ns.UI.Name("Design Paws")), 1, true), "added-by mark")
+-- outside test mode an unlisted blue stays hidden (REQ-UI-12: epic or better)
+itemQuality[12346] = 3
+rf.lootItem:SetText("12346"); rf.lootPlayer:SetText("Bert Beta"); click(rf.lootAdd)
+ns.UI.Show("raids")
+assert(#ns.Query.RaidLoot(ns.Store.State(), rid) == 3, "blue recorded")
+for _, row in ipairs(rf.loot) do assert(not (row:IsShown() and row.icon.item == 12346), "blue hidden outside test mode") end
 for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
 -- remove Bert from the roster in the Roster tab; then he can't be added to a raid any more
 ns.UI.Show("roster")
@@ -491,6 +543,37 @@ click(ns.UI.pages.bis.frame.noRoster.button) -- create the test roster
 local TS = ns.Store.State()
 assert(TS.roster and TS.roster.guild == "TBD" and ns.Query.Setting(TS, "minGuild") == 1, "test roster: real guild, test settings")
 ns.Raid.Fill()
+-- REQ-RAID-11: no start prompt solo or in a party (even in test mode, minGuild 1), only in a raid group
+-- with 15+ guild members, and only once per raid group
+do
+    local function prompt() return G.TBDLootConfirm and G.TBDLootConfirm.shown end
+    if G.TBDLootConfirm then G.TBDLootConfirm:Hide() end
+    ns.Raid.Scan()
+    assert(not prompt(), "no prompt solo in test mode")
+    local realMembers, realInRaid = ns.Raid.GuildMembersInGroup, G.IsInRaid
+    local count = 14
+    ns.Raid.GuildMembersInGroup = function()
+        local out = {}
+        for i = 1, count do out[i] = "Raider " .. string.char(64 + i) end
+        return out
+    end
+    ns.Raid.Scan()
+    assert(not prompt(), "no prompt outside a raid group")
+    G.IsInRaid = function() return true end
+    ns.Raid.Scan()
+    assert(not prompt(), "no prompt with 14 guild members")
+    count = 15
+    ns.Raid.Scan()
+    assert(prompt() and G.TBDLootConfirm.text.text == ns.L.START_RAID_PROMPT:format(15), "prompt at 15 in a raid group")
+    G.TBDLootConfirm:Hide() -- "No": we're going to Onyxia
+    fire("GROUP_ROSTER_UPDATE")
+    ns.Raid.Scan()
+    assert(not prompt() and G.TBDLootDB.ui.raidPrompted["Design Paws"], "asked once, kept in SavedVariables")
+    G.IsInRaid = realInRaid
+    fire("GROUP_ROSTER_UPDATE")
+    assert(not G.TBDLootDB.ui.raidPrompted["Design Paws"], "left the raid group: ask again next time")
+    ns.Raid.GuildMembersInGroup = realMembers
+end
 G.TBDLootDB.ui.lootMode = "gate" -- the Manage tab choice from above was "collect"
 ns.Raid.Start()
 TS = ns.Store.State()
@@ -516,6 +599,16 @@ assert(TS.raids[TS.activeRaid].wrongNeeds[1].player == "Design Paws", "WRONG_NEE
 local tagged = false
 for _, m in ipairs(printed) do if m:find("[Test] Designflaw <TBD> Loot", 1, true) then tagged = true end end
 assert(tagged, "group lines tagged [Test]")
+-- Raids tab in test mode (REQ-TEST-09): greens and blues show, items below minQuality don't
+itemQuality[30005], itemQuality[30006], itemQuality[30007] = 2, 3, 1
+for i, item in ipairs({ 30005, 30006, 30007 }) do
+    ns.Store.Author("LOOT_RECEIVE", { raid = TS.activeRaid, item = item, player = "Design Paws", seq = 1, how = "loot" })
+end
+ns.UI.Show("raids")
+local trf, seen = ns.UI.pages.raids.frame, {}
+for _, row in ipairs(trf.loot) do if row:IsShown() ~= false and row.icon.item then seen[row.icon.item] = true end end
+assert(seen[30005] and seen[30006] and not seen[30007], "test raid shows green and blue, not white")
+assert(trf.noLoot.text == ns.L.NO_LOOT_TEST, "test-mode empty text")
 -- pretend loot window
 G.SlashCmdList.TBDLOOT("test loot 30003 30004")
 assert(G.TBDLootLootPanel.shown and G.TBDLootLootPanel.rows[2].shown, "pretend loot window in the panel")

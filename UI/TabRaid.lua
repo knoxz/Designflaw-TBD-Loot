@@ -118,7 +118,7 @@ local function build(f)
 
     -- sync
     h = UI.Heading(c, L.SYNC); at(h); y = y + 26
-    f.checksum = W.Text(c, 12, "text"); at(f.checksum); y = y + 22
+    f.syncState = W.Text(c, 12, "text"); at(f.syncState); y = y + 22
     f.syncNow = W.Button(c, L.SYNC_NOW, 130, function()
         ns.Sync.SendSummary()
         ns.Sync.Ping()
@@ -197,16 +197,15 @@ local function refresh(f)
         s.set:SetEnabled(staff and ready)
     end
 
-    local c, cnt = ns.Sync.Status()
-    f.checksum:SetText(c and L.CHECKSUM:format(c, cnt) or "")
-    local lines = {}
-    local names = ns.U.Keys(ns.Sync.peers)
-    for _, name in ipairs(names) do
-        local p = ns.Sync.peers[name]
-        local match = p.c == c and Theme.Color("good", L.MATCH) or Theme.Color("bad", L.MISMATCH)
-        lines[#lines + 1] = ("%s  %s  %s  %s"):format(name, match, tostring(p.cnt or "?"), p.ver and ("v" .. p.ver) or "")
+    -- REQ-SYNC-08, -17: the same line as the footer, then every online player's state and addon version
+    f.syncState:SetText(UI.SyncText())
+    local st, lines = ns.Sync.Status(), {}
+    local colors = { same = "good", behind = "warn", ahead = "warn", differs = "bad" }
+    for _, p in ipairs(st and st.list or {}) do
+        lines[#lines + 1] = ("%s  %s  %s"):format(UI.Name(p.name),
+            Theme.Color(colors[p.state], L["SYNC_STATE_" .. p.state]), p.ver and Theme.Color("dim", "v" .. p.ver) or "")
     end
-    f.peers:SetText(#lines > 0 and (L.SYNC_REPLIES .. ":\n" .. table.concat(lines, "\n")) or "")
+    f.peers:SetText(table.concat(lines, "\n"))
     f.delete:SetShown(owner)
     f.delete:SetEnabled(ready)
 end

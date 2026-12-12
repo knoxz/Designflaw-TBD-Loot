@@ -74,6 +74,36 @@ function SyncLogic.MayCreateRoster(S, logCount, outsiderMarker, remoteHasLog)
     return true
 end
 
+-- REQ-SYNC-17: how the other online insiders compare with me.
+-- peers: { [name] = { c, cnt, ver, at } } as last heard; mine: { c, cnt }.
+-- opts: now, maxAge (seconds a peer counts as online after its last message), serves(name) -> bool,
+-- online(name) -> true / false / nil (nil: not known, e.g. guild roster not loaded).
+-- Returns { list = { { name, state, ver } } sorted by name, online = n, same = k };
+-- state: "same", "behind" (they lack events I have), "ahead" (I lack theirs), "differs" (same count, other data).
+function SyncLogic.PeerStatus(peers, mine, opts)
+    local out = { list = {}, online = 0, same = 0 }
+    for _, name in ipairs(U.Keys(peers or {})) do
+        local p = peers[name]
+        local fresh = type(p) == "table" and type(p.at) == "number" and opts.now - p.at <= opts.maxAge
+        if fresh and opts.online and opts.online(name) == false then fresh = false end
+        if fresh and opts.serves and not opts.serves(name) then fresh = false end
+        if fresh and p.c ~= nil then
+            local state
+            if p.c == mine.c then
+                state = "same"
+            elseif type(p.cnt) == "number" and type(mine.cnt) == "number" and p.cnt ~= mine.cnt then
+                state = p.cnt < mine.cnt and "behind" or "ahead"
+            else
+                state = "differs"
+            end
+            out.online = out.online + 1
+            if state == "same" then out.same = out.same + 1 end
+            out.list[#out.list + 1] = { name = name, state = state, ver = p.ver }
+        end
+    end
+    return out
+end
+
 -- Store received events (REQ-SYNC-07). Returns counts by status.
 function SyncLogic.Ingest(log, evs)
     local counts = { new = 0, dup = 0, fork = 0, tampered = 0, malformed = 0 }
