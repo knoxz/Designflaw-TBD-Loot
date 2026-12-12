@@ -4,6 +4,68 @@ local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.Store, ns.Quer
 
 local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "minGuild", "minQuality", "rollSeconds" }
 
+-- REQ-UI-22: every setting explains itself on hover --------------------------------------------
+local QUALITY_HEX = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000" }
+
+local function quality(q)
+    local hex = QUALITY_HEX[q]
+    local name = L["QUALITY_" .. tostring(q)]
+    if not hex or name == "QUALITY_" .. tostring(q) then return tostring(q) end
+    return ("|cff%s%d %s|r"):format(hex, q, name)
+end
+
+local function settingValue(key, v)
+    if key == "minQuality" then return quality(v) end
+    return tostring(v)
+end
+
+local function settingTooltip(owner, key)
+    local s = ns.Rules.SETTINGS[key]
+    local def = Store.TestMode() and ns.Rules.TEST_SETTINGS[key] or s.default
+    local text, value = Theme.C.text, Theme.C.accent2
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(L["SET_" .. key], 1, 1, 1)
+    GameTooltip:AddLine(L["SET_TIP_" .. key], 0.8, 0.8, 0.9, true)
+    if key == "minQuality" then
+        local names = {}
+        for q = s.min, s.max do names[#names + 1] = quality(q) end
+        GameTooltip:AddLine(table.concat(names, ", "), 1, 1, 1, true)
+    end
+    GameTooltip:AddLine(" ")
+    local function line(left, right)
+        GameTooltip:AddDoubleLine(left, right, text[1], text[2], text[3], value[1], value[2], value[3])
+    end
+    line(L.SET_TIP_RANGE, ("%s – %s"):format(settingValue(key, s.min), settingValue(key, s.max)))
+    line(Store.TestMode() and L.SET_TIP_DEFAULT_TEST or L.SET_TIP_DEFAULT, settingValue(key, def))
+    line(L.SET_TIP_CURRENT, settingValue(key, Q.Setting(Store.State(), key)))
+    GameTooltip:AddLine(L.SET_TIP_SYNCED, 0.6, 0.6, 0.7, true)
+    GameTooltip:Show()
+end
+
+-- A plain tooltip (title + wrapped text) on hover; hooks so a button's own hover look stays.
+local function hoverTip(widget, fn)
+    widget:HookScript("OnEnter", fn)
+    widget:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function textTip(title, body)
+    return function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(title, 1, 1, 1)
+        GameTooltip:AddLine(body, 0.8, 0.8, 0.9, true)
+        GameTooltip:Show()
+    end
+end
+
+-- An invisible frame over a font string, for labels that explain themselves.
+local function labelHit(parent, label)
+    local hit = CreateFrame("Frame", nil, parent)
+    hit:SetPoint("TOPLEFT", label, "TOPLEFT", -4, 5)
+    hit:SetPoint("BOTTOMRIGHT", label, "BOTTOMRIGHT", 4, -5)
+    hit:EnableMouse(true)
+    return hit
+end
+
 local function build(f)
     local scroll = W.Scroll(f)
     scroll:SetAllPoints()
@@ -26,7 +88,9 @@ local function build(f)
         ui.lootMode = (ns.Raid.LootMode() == "collect") and "gate" or "collect"
         UI.Refresh()
     end); at(f.mode)
+    hoverTip(f.mode, textTip(L.GL_MODE_TIP_TITLE, L.GL_MODE_TIP))
     f.lead = W.Edit(c, 150, L.LOOT_OFFICER); at(f.lead, 238)
+    hoverTip(f.lead, textTip(L.LOOT_OFFICER, L.LOOT_OFFICER_TIP))
     W.Suggest(f.lead, function() return ns.Raid.StaffNames() end)
     f.setMode = W.Button(c, L.SET, 70, function()
         local p = Env.ResolveName(f.lead:GetText())
@@ -37,6 +101,7 @@ local function build(f)
         end
         UI.Refresh()
     end); at(f.setMode, 396)
+    hoverTip(f.setMode, textTip(L.SET, L.SET_MODE_TIP))
     y = y + 30
     f.modeInfo = W.Text(c, 11, "dim"); at(f.modeInfo); f.modeInfo:SetWidth(620); f.modeInfo:SetWordWrap(true)
     y = y + 30
@@ -65,6 +130,7 @@ local function build(f)
         at(row)
         row.text = W.Text(row, 12, "text")
         row.text:SetPoint("LEFT")
+        W.ItemHover(row) -- REQ-UI-20
         row.approve = W.Button(row, L.APPROVE, 100, function(self)
             Store.Author(self.own and "BIS_REMOVE_CANCEL" or "BIS_REMOVE_OK", { req = self.req })
         end, "primary")
@@ -111,6 +177,8 @@ local function build(f)
             local v = tonumber(edit:GetText())
             if v then Store.Author("SETTING", { key = key, value = v }) end
         end); at(set, 308)
+        local tip = function(self) settingTooltip(self, key) end
+        for _, w in ipairs({ labelHit(c, label), edit, set }) do hoverTip(w, tip) end
         f.settings[key] = { edit = edit, set = set }
         y = y + 28
     end

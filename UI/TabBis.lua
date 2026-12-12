@@ -51,6 +51,7 @@ local function build(f)
             end
         end)
         row.remove:SetPoint("RIGHT", -8, 0)
+        W.ItemHover(row) -- the item name shows its tooltip too (REQ-UI-20)
     end, function(row, item)
         local S = Store.State()
         local me = Env.Me()

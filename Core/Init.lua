@@ -1,7 +1,7 @@
 -- Designflaw <TBD> Loot: namespace and constants. Core files use no WoW API (see specs/README.md).
 local _, ns = ...
 
-ns.VERSION = "0.1.11"
+ns.VERSION = "0.1.12"
 ns.PROTOCOL = 1
 
 ns.DAY = 86400

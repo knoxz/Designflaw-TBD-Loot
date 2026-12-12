@@ -1,11 +1,14 @@
 -- Master-loot helper panel next to the loot window (REQ-LOOT-20). Owner/officers, running raid only.
+-- One block per item: name, status, "Rolls" and "Details", then the candidates, each with a "Give" button.
 local _, ns = ...
 local Theme, W, Env, Store, L, LR = ns.Theme, ns.W, ns.Env, ns.Store, ns.L, ns.LootRules
 
 local Panel = {}
 ns.LootPanel = Panel
 
-local ROWS, ROW_H = 8, 44
+local ITEMS, LINES = 8, 6 -- blocks, and candidate lines per block (the last one may be "+n more")
+local WIDTH, PAD = 380, 10
+local HEAD_H, LINE_H, GAP = 38, 20, 8
 local frame
 
 -- The loot window that is shown: Blizzard's, ElvUI's or SpeedyAutoLoot's. nil = stand alone.
@@ -17,11 +20,65 @@ local function lootWindow()
     end
 end
 
+-- Lines per item, fewer when many items drop, so the panel stays on screen.
+local function maxLines(n)
+    if n <= 3 then return 5 elseif n <= 5 then return 3 end
+    return 2
+end
+
+-- Is the slot still in the loot window with the same item? (a confirm dialog can outlive it)
+local function slotHolds(slot, item)
+    for _, s in ipairs(ns.Loot.slots) do
+        if s.slot == slot and s.item == item then return true end
+    end
+    return false
+end
+
+local function give(button)
+    local line = button.line
+    local r, c = line.block, line.cand
+    if not (r and c and r.slot) then return end
+    local slot, item, player = r.slot, r.item, c.player
+    local function go()
+        if slotHolds(slot, item) then ns.Loot.Give(slot, player) end
+    end
+    if r.expected and r.expected[player] then
+        go()
+    else -- not who the addon picked: ask first
+        W.Confirm(L.CONFIRM_GIVE:format(W.ItemLink(item), ns.UI.Name(player)), go)
+    end
+end
+
+local function buildLine(r)
+    local l = CreateFrame("Frame", nil, r)
+    l:SetSize(WIDTH - 2 * PAD - 36, LINE_H)
+    l:EnableMouse(true)
+    l.prio = W.Text(l, 12, "accent2", "CENTER")
+    l.prio:SetPoint("LEFT", 0, 0)
+    l.prio:SetWidth(20)
+    l.name = W.Text(l, 12, "text")
+    l.name:SetPoint("LEFT", 24, 0)
+    l.name:SetWidth(170)
+    l.roll = W.Text(l, 12, "text")
+    l.roll:SetPoint("LEFT", 198, 0)
+    l.roll:SetWidth(84)
+    l.give = W.Button(l, L.GIVE, 56, give)
+    l.give:SetPoint("RIGHT", 0, 0)
+    l.give:SetHeight(18)
+    l.give.line = l
+    l:SetScript("OnEnter", function(self)
+        if self.cand and self.cand.tier then ns.UI.PrioTooltip(self, self.cand) end
+    end)
+    l:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return l
+end
+
 local function build()
     frame = CreateFrame("Frame", "TBDLootLootPanel", UIParent)
-    frame:SetSize(330, 40 + ROWS * ROW_H)
+    frame:SetSize(WIDTH, 100)
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
@@ -34,74 +91,169 @@ local function build()
     W.Fill(frame, "frame", 0.96)
     W.Border(frame, "accent", 0.9)
     frame.title = W.Text(frame, 13, "title")
-    frame.title:SetPoint("TOPLEFT", 10, -10)
+    frame.title:SetPoint("TOPLEFT", PAD, -10)
     frame.title:SetText(L.TITLE .. " · " .. L.LOOT_HELP)
     frame.close = W.Button(frame, "×", 24, function() frame:Hide() end)
     frame.close:SetPoint("TOPRIGHT", -6, -6)
+    frame.note = W.Text(frame, 11, "warn")
+    frame.note:SetPoint("BOTTOMLEFT", PAD, 8)
+    frame.note:SetPoint("BOTTOMRIGHT", -PAD, 8)
+    frame.note:SetWordWrap(true)
     frame.rows = {}
-    for i = 1, ROWS do
+    for i = 1, ITEMS do
         local r = CreateFrame("Frame", nil, frame)
-        r:SetSize(310, ROW_H - 4)
-        r:SetPoint("TOPLEFT", 10, -34 - (i - 1) * ROW_H)
+        r:SetWidth(WIDTH - 2 * PAD)
         r.icon = W.ItemIconButton(r, 30)
-        r.icon:SetPoint("LEFT")
+        r.icon:SetPoint("TOPLEFT", 0, -2)
         r.name = W.Text(r, 12, "text")
-        r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, 0)
-        r.name:SetPoint("RIGHT", -112, 0)
-        r.info = W.Text(r, 11, "dim")
-        r.info:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 8, 0)
-        r.info:SetPoint("RIGHT", -112, 0)
-        r.rolls = W.Button(r, L.RO_ROLLS, 52, function(self)
+        r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, 0)
+        r.name:SetWidth(WIDTH - 2 * PAD - 36) -- the whole width: item names are never cut
+        r.details = W.Button(r, L.DETAILS, 60, function(self)
+            ns.LootTab.Show(self.row.item, self.row.slot)
+        end)
+        r.details:SetPoint("TOPRIGHT", 0, -HEAD_H + 20)
+        r.details:SetHeight(18)
+        r.rolls = W.Button(r, L.RO_ROLLS, 60, function(self)
             local d = self.row.decision
             if d and ns.RollOff.CanStart(d) then ns.RollOff.Start(d.item, d.kind, d.allowed) end
         end, "primary")
-        r.rolls:SetPoint("RIGHT", -56, 0)
-        r.rolls:SetHeight(22)
-        r.details = W.Button(r, L.DETAILS, 52, function(self)
-            ns.LootTab.Show(self.row.item, self.row.slot)
-        end)
-        r.details:SetPoint("RIGHT")
-        r.details:SetHeight(22)
+        r.rolls:SetPoint("RIGHT", r.details, "LEFT", -4, 0)
+        r.rolls:SetHeight(18)
+        r.status = W.Text(r, 11, "dim")
+        r.status:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -6)
+        r.status:SetWidth(WIDTH - 2 * PAD - 36 - 128) -- left of "Rolls" and "Details"
+        W.ItemHover(r) -- REQ-UI-20
         r.rolls.row, r.details.row = r, r
+        r.lines = {}
+        for j = 1, LINES do
+            local l = buildLine(r)
+            l:SetPoint("TOPLEFT", 36, -HEAD_H - (j - 1) * LINE_H)
+            l.block = r
+            r.lines[j] = l
+        end
         frame.rows[i] = r
     end
     frame:Hide()
+end
+
+-- Status line: best prio or free roll, then the roll-off state.
+local function statusText(d, ro)
+    local parts = {}
+    if d.kind == "prio" then
+        parts[1] = Theme.Color("accent2", L.PANEL_PRIO:format(d.prio))
+    else
+        parts[1] = Theme.Color("warn", L.FREE_ROLL)
+    end
+    local res = ro and (ro.result or LR.Result(ro))
+    if ro and not ro.ended then
+        local left = math.max(0, math.ceil(ro.startedAt + ro.seconds - GetTime()))
+        parts[#parts + 1] = Theme.Color("title", L.RO_LEFT:format(left))
+    elseif ro and res and res.tie then
+        parts[#parts + 1] = Theme.Color("warn", L.TIE)
+    elseif ro and res and res.rolls[1] then
+        parts[#parts + 1] = Theme.Color("good", L.RO_WINNER_MARK .. " " .. ns.UI.Name(res.rolls[1].p))
+    elseif d.kind == "prio" and LR.NeedsRollOff(d) then
+        parts[#parts + 1] = Theme.Color("warn", L.PANEL_ROLL_NEEDED)
+    end
+    return table.concat(parts, "  ·  ")
+end
+
+-- Who may get the item without a question: the roll-off winner, or the only best-prio candidate.
+local function expected(d, ro)
+    local res = ro and ro.ended and (ro.result or LR.Result(ro))
+    if res then
+        if res.tie then return {} end
+        local out = {}
+        for _, p in ipairs(res.winners or {}) do out[p] = true end
+        return out
+    end
+    if d.kind == "prio" and not LR.NeedsRollOff(d) and d.allowed[1] then return { [d.allowed[1]] = true } end
+    return {}
+end
+
+local function fillLine(l, c, d, canGive)
+    l.cand = c
+    l:Show()
+    if c.prio then
+        l.prio:SetText(Theme.Color(c.prio == d.prio and "accent2" or "dim", c.prio))
+    else
+        l.prio:SetText("")
+    end
+    local tie = c.tie and not c.roll and Theme.Color("warn", " (" .. L.TIE .. ")") or ""
+    l.name:SetText(ns.UI.Name(c.player) .. tie)
+    local roll = ""
+    if c.roll then
+        roll = Theme.Color(c.winner and "good" or (c.os and "dim" or "title"), c.roll .. (c.os and " OS" or ""))
+        if c.winner then roll = roll .. Theme.Color("good", " « " .. L.RO_WINNER_MARK) end
+    end
+    l.roll:SetText(roll)
+    l.give:Show()
+    l.give:SetEnabled(canGive)
+    l.give:SetStyle(l.block.expected[c.player] and "primary" or nil)
+end
+
+local function textLine(l, text)
+    l.cand = nil
+    l:Show()
+    l.prio:SetText("")
+    l.name:SetText(Theme.Color("dim", text))
+    l.roll:SetText("")
+    l.give:Hide()
 end
 
 function Panel.Refresh()
     if not frame or not frame:IsShown() then return end
     local S = Store.State()
     local present = ns.Loot.Present()
-    local n = 0
+    local canML = ns.Loot.CanMasterLoot()
+    local count = math.min(#ns.Loot.slots, ITEMS)
+    local perItem = maxLines(count)
+    local y, pretend, noML = -34, false, false
     for i, r in ipairs(frame.rows) do
         local s = ns.Loot.slots[i]
         r:SetShown(s ~= nil)
         if s then
-            n = i
             local d = LR.Decide(S, s.item, present, Env.Now())
+            local ro = ns.RollOff.For(s.item)
             r.item, r.slot, r.decision = s.item, s.slot, d
+            r.expected = expected(d, ro)
             r.icon:SetItem(s.item)
             r.name:SetText(W.ItemLink(s.item))
-            local text
-            if d.kind == "prio" then
-                text = Theme.Color("accent2", L.PRIO_N:format(d.prio)) .. " " .. ns.UI.Names(d.allowed)
-            else
-                text = Theme.Color("warn", L.FREE_ROLL)
+            r.status:SetText(statusText(d, ro))
+            r.rolls:SetEnabled(ns.RollOff.CanStart(d))
+            local cands = {}
+            for _, c in ipairs(ns.LootTab.Rows(d, ro)) do
+                if not c.ignored then cands[#cands + 1] = c end
             end
-            local ro = ns.RollOff.For(s.item)
-            if ro then
-                local res = ro.result or LR.Result(ro)
-                local top = res.rolls[1]
-                if top then
-                    local mark = ro.ended and (res.tie and L.TIE or L.RO_WINNER_MARK) or L.RO_LEADING
-                    text = text .. "  ·  " .. Theme.Color(ro.ended and "good" or "title", ("%s %s (%d)"):format(mark, ns.UI.Name(top.p), top.r))
+            local canGive = s.slot ~= nil and canML
+            if s.simulated then pretend = true elseif not canML and #cands > 0 then noML = true end
+            local shown = #cands > perItem and perItem - 1 or #cands
+            local used = 0
+            for j, l in ipairs(r.lines) do
+                if j <= shown then
+                    fillLine(l, cands[j], d, canGive)
+                    used = j
+                elseif j == shown + 1 and #cands > shown then
+                    textLine(l, L.PANEL_MORE:format(#cands - shown))
+                    used = j
+                elseif j == 1 and #cands == 0 then
+                    textLine(l, d.kind == "free" and L.PANEL_NO_ROLLS or "")
+                    used = 1
+                else
+                    l:Hide()
                 end
             end
-            r.info:SetText(text)
-            r.rolls:SetEnabled(ns.RollOff.CanStart(d))
+            local h = HEAD_H + used * LINE_H
+            r:SetHeight(h)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", PAD, y)
+            y = y - h - GAP
         end
     end
-    frame:SetHeight(40 + math.max(1, n) * ROW_H)
+    local note = pretend and L.PANEL_PRETEND or (noML and L.ML_UNAVAILABLE) or ""
+    frame.note:SetText(note)
+    local noteH = note ~= "" and (frame.note:GetStringHeight() or 14) + 8 or 0
+    frame:SetHeight(-y + 4 + noteH)
 end
 
 function Panel.Show()
@@ -134,3 +286,6 @@ Env.On("TBD_LOOT", function()
 end)
 Env.On("TBD_ROLL", Panel.Refresh)
 Env.On("TBD_STATE", Panel.Refresh)
+C_Timer.NewTicker(1, function() -- seconds left while a roll-off runs
+    if ns.RollOff.current then Panel.Refresh() end
+end)

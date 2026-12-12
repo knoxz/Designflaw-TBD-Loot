@@ -79,10 +79,12 @@ local function rows(d, ro)
     end
     return out
 end
+ns.LootTab.Rows = rows -- the loot panel lists the same candidates (REQ-LOOT-20)
 
 local REASONS = { ["not allowed"] = "RO_IGNORED_NOT_ALLOWED", range = "RO_IGNORED_RANGE", repeated = "RO_IGNORED_REPEATED" }
 
 local function build(f)
+    W.ItemHover(f) -- item links in the title and the wrong-Need line (REQ-UI-20)
     f.edit = W.Edit(f, 300, L.ITEM_INPUT)
     f.edit:SetPoint("TOPLEFT")
     local function show()

@@ -70,6 +70,7 @@ local function build(f)
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", function(self) self.hover:Hide(); GameTooltip:Hide() end)
+        W.ItemHover(row) -- items in the detail text; the row tooltip comes back after (REQ-UI-20)
     end, function(row, item)
         local ev, v = item.ev, item.verdict
         row.ev, row.flag = ev, item.flag

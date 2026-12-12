@@ -43,6 +43,7 @@ local function card(name, w, h)
     f.bar:SetPoint("BOTTOMLEFT", 1, 1)
     f.bar:SetHeight(3)
     Theme.Paint(f.bar, "accent", 0.9)
+    W.ItemHover(f) -- the item name in the title (REQ-UI-20)
     f:Hide()
     return f
 end

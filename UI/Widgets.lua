@@ -349,6 +349,60 @@ function W.ItemIcon(id)
     return Env.ItemIcon(id)
 end
 
+-- Item tooltip for an item ID (REQ-UI-20). mark: true/false adds the received line of a BiS item (REQ-UI-16).
+-- anchor: optional GameTooltip anchor, "ANCHOR_RIGHT" by default.
+function W.ItemTooltip(owner, id, mark, anchor)
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+    GameTooltip:SetHyperlink("item:" .. id)
+    if mark == true then
+        GameTooltip:AddLine(Theme.Color("good", ns.L.ICON_RECEIVED))
+    elseif mark == false then
+        GameTooltip:AddLine(Theme.Color("dim", ns.L.ICON_OPEN))
+    end
+    GameTooltip:Show()
+end
+
+-- Put an item's link into the chat box (shift-click). item: an ID or a full link.
+function W.ChatLink(item)
+    local link = item
+    if type(item) == "number" then
+        local _, l, quality = Env.ItemInfo(item)
+        link = Env.ColorLink(l, quality)
+    end
+    if not link then return end
+    if ChatEdit_InsertLink then
+        ChatEdit_InsertLink(link)
+    elseif ChatFrameUtil and ChatFrameUtil.InsertLink then
+        ChatFrameUtil.InsertLink(link)
+    end
+end
+
+-- Item links inside the frame's own font strings show the item tooltip on hover and go into the chat box on
+-- shift-click (REQ-UI-20). Works without EnableMouse, so the frame doesn't start catching clicks. When the
+-- mouse leaves a link but is still on the frame, the frame's own OnEnter runs again (row tooltips come back).
+local function itemLink(link) return type(link) == "string" and link:match("^item:") ~= nil end
+
+function W.ItemHover(frame)
+    if frame.itemHover or not frame.SetHyperlinksEnabled then return frame end
+    frame.itemHover = true
+    frame:SetHyperlinksEnabled(true)
+    frame:SetScript("OnHyperlinkEnter", function(self, link)
+        if not itemLink(link) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+        GameTooltip:SetHyperlink(link)
+        GameTooltip:Show()
+    end)
+    frame:SetScript("OnHyperlinkLeave", function(self)
+        GameTooltip:Hide()
+        local enter = self:GetScript("OnEnter")
+        if enter and self.IsMouseOver and self:IsMouseOver() then enter(self) end
+    end)
+    frame:SetScript("OnHyperlinkClick", function(_, link, text)
+        if itemLink(link) and IsModifiedClick and IsModifiedClick("CHATLINK") then W.ChatLink(text) end
+    end)
+    return frame
+end
+
 -- Icon with tooltip; :SetItem(id, mark). mark: true = received BiS item (green check badge and
 -- ring), false = open BiS item (plain), "selected" = picked item (accent ring), nil = plain (REQ-UI-16).
 local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
@@ -371,23 +425,11 @@ function W.ItemIconButton(parent, size)
     b.check:SetTexture(CHECK)
     b.check:Hide()
     b:SetScript("OnEnter", function(self)
-        if not self.item then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetHyperlink("item:" .. self.item)
-        if self.mark == true then
-            GameTooltip:AddLine(Theme.Color("good", ns.L.ICON_RECEIVED))
-        elseif self.mark == false then
-            GameTooltip:AddLine(Theme.Color("dim", ns.L.ICON_OPEN))
-        end
-        GameTooltip:Show()
+        if self.item then W.ItemTooltip(self, self.item, self.mark) end
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     b:SetScript("OnClick", function(self)
-        if self.item and IsModifiedClick("CHATLINK") then
-            local _, link, quality = Env.ItemInfo(self.item)
-            link = Env.ColorLink(link, quality)
-            if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
-        end
+        if self.item and IsModifiedClick("CHATLINK") then W.ChatLink(self.item) end
     end)
     function b:SetItem(id, mark)
         self.item, self.mark = id, mark
@@ -400,6 +442,101 @@ function W.ItemIconButton(parent, size)
         W.ItemLink(id)
     end
     return b
+end
+
+------------------------------------------------------------------------
+-- Item flyout (REQ-UI-21): a panel next to an anchor listing items with icon, name and received state, each
+-- with its item tooltip. W.ItemFlyout(anchor, title, items) with items = { { id = n, mark = true/false/nil } }.
+-- It stays open while the mouse is over the anchor or the panel and closes shortly after it leaves both.
+------------------------------------------------------------------------
+local flyout
+local FLY_W, FLY_ROW = 280, 26
+
+local function flyoutRow(parent)
+    local r = CreateFrame("Button", nil, parent)
+    r:SetHeight(FLY_ROW)
+    r.hover = W.Fill(r, "accent", 0.12, "ARTWORK")
+    r.hover:Hide()
+    r.icon = W.ItemIconButton(r, 20)
+    r.icon:SetPoint("LEFT", 6, 0)
+    r.icon:EnableMouse(false) -- the row shows the tooltip
+    r.name = W.Text(r, 12, "text")
+    r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
+    r.name:SetPoint("RIGHT", -96, 0)
+    r.state = W.Text(r, 11, "dim", "RIGHT")
+    r.state:SetPoint("RIGHT", -8, 0)
+    r.state:SetWidth(86)
+    r:SetScript("OnEnter", function(self)
+        self.hover:Show()
+        if not self.item then return end
+        GameTooltip:SetOwner(flyout, "ANCHOR_NONE")
+        GameTooltip:SetPoint("TOPLEFT", flyout, "TOPRIGHT", 4, 0)
+        GameTooltip:SetHyperlink("item:" .. self.item)
+        GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function(self) self.hover:Hide(); GameTooltip:Hide() end)
+    r:SetScript("OnClick", function(self)
+        if self.item and IsModifiedClick("CHATLINK") then W.ChatLink(self.item) end
+    end)
+    return r
+end
+
+function W.ItemFlyout(anchor, title, items)
+    if not flyout then
+        flyout = CreateFrame("Frame", "TBDLootItemFlyout", UIParent)
+        flyout:SetFrameStrata("FULLSCREEN_DIALOG")
+        flyout:SetClampedToScreen(true)
+        flyout:EnableMouse(true)
+        W.Fill(flyout, "frame", 1)
+        W.Border(flyout, "accent", 0.8)
+        flyout.title = W.Text(flyout, 12, "title")
+        flyout.title:SetPoint("TOPLEFT", 8, -8)
+        flyout.title:SetPoint("TOPRIGHT", -8, -8)
+        flyout.rows = {}
+        flyout:SetScript("OnUpdate", function(self, elapsed)
+            local a = self.anchor
+            if a and a:IsVisible() and (a:IsMouseOver() or self:IsMouseOver()) then
+                self.away = 0
+                return
+            end
+            self.away = (self.away or 0) + elapsed
+            if self.away > 0.25 or not (a and a:IsVisible()) then
+                self:Hide()
+                self.anchor = nil
+                if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+            end
+        end)
+    end
+    local f = flyout
+    f.anchor, f.away = anchor, 0
+    f:SetScale(anchor:GetEffectiveScale() / UIParent:GetEffectiveScale())
+    f.title:SetText(title or "")
+    for i, it in ipairs(items) do
+        local r = f.rows[i]
+        if not r then
+            r = flyoutRow(f)
+            r:SetPoint("TOPLEFT", 1, -26 - (i - 1) * FLY_ROW)
+            r:SetPoint("TOPRIGHT", -1, -26 - (i - 1) * FLY_ROW)
+            f.rows[i] = r
+        end
+        r.item = it.id
+        r.icon:SetItem(it.id, it.mark)
+        r.name:SetText(W.ItemLink(it.id))
+        if it.mark == true then
+            r.state:SetText(Theme.Color("good", ns.L.ICON_RECEIVED))
+        elseif it.mark == false then
+            r.state:SetText(Theme.Color("dim", ns.L.ICON_OPEN))
+        else
+            r.state:SetText("")
+        end
+        r:Show()
+    end
+    for i = #items + 1, #f.rows do f.rows[i]:Hide() end
+    f:SetSize(FLY_W, 32 + #items * FLY_ROW)
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 2, 0)
+    f:Show()
+    return f
 end
 
 ------------------------------------------------------------------------
@@ -434,6 +571,7 @@ function W.Confirm(text, onYes, input, suggest)
         dialog.no = W.Button(dialog, ns.L.CANCEL, 110, function() dialog:Hide() end)
         dialog.no:SetPoint("BOTTOMLEFT", dialog, "BOTTOM", 6, 14)
         tinsert(UISpecialFrames, "TBDLootConfirm")
+        W.ItemHover(dialog) -- item links in the question (REQ-UI-20)
     end
     dialog.text:SetText(text)
     dialog.onYes = onYes

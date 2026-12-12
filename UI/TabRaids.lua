@@ -6,6 +6,21 @@ local LIST_W = 176
 local CELL_W, CELL_H = 236, 24
 local LOOT_H = 42
 local EPIC = 4
+local ICON_X = 42 -- text starts right of the 30 px icon
+local RO_CELL_MIN, RO_CELL_H = 200, 18 -- roll cells: at least this wide, so full names fit
+local DETAIL_W = 480 -- detail width until the scroll area has its real size
+
+-- Usable width of the detail column.
+local function detailWidth(c)
+    local w = c:GetWidth()
+    if not w or w < 300 then w = DETAIL_W end
+    return w - 6
+end
+
+local function textHeight(fs, fallback)
+    local h = fs:GetStringHeight()
+    return (h and h > 0) and h or fallback
+end
 
 -- Anyone an item may have gone to: group, roster members, guild (REQ-UI-13).
 local function receivers()
@@ -132,6 +147,7 @@ local function build(f)
     scroll:SetPoint("BOTTOMRIGHT", 0, 0)
     f.scroll = scroll
     local c = scroll.content
+    W.ItemHover(c) -- item links in the roll-off and wrong-Need lines (REQ-UI-20)
     f.title = W.Text(c, 14, "title")
     -- REQ-RAID-15, -16
     f.delete = W.Button(c, L.DELETE_RAID, 120, function(self)
@@ -193,27 +209,98 @@ local function build(f)
     f.noLoot:SetText(L.NO_LOOT)
     -- roll-offs (REQ-LOOT-15) and wrong Needs (REQ-LOOT-33)
     f.rollHead = UI.Heading(c, "")
-    f.rollText = W.Text(c, 12, "text")
-    f.rollText:SetJustifyV("TOP")
-    f.rollText:SetWordWrap(true)
+    f.rollRows = {}
     f.wrongHead = UI.Heading(c, "")
     f.wrongText = W.Text(c, 12, "text")
     f.wrongText:SetJustifyV("TOP")
     f.wrongText:SetWordWrap(true)
 end
 
--- One line per roll-off: item » winner (or tie), then the rolls.
-local function rollLines(S, raid)
-    local out = {}
-    for _, r in ipairs(raid.rolls or {}) do
-        local parts = {}
-        for _, e in ipairs(r.rolls) do parts[#parts + 1] = UI.Name(e.p) .. " " .. e.r .. (e.os and " OS" or "") end
-        local who = r.winner and UI.PlayerText(S, r.winner) or Theme.Color("warn", L.TIE)
-        local kind = r.kind == "prio" and L.RO_KIND_PRIO or L.FREE_ROLL
-        out[#out + 1] = ("%s  %s  »  %s   %s"):format(UI.Time(r.t), W.ItemLink(r.item), who,
-            Theme.Color("dim", kind .. ": " .. table.concat(parts, ", ")))
+-- One row per roll-off (REQ-UI-12): icon, item » winner, a dim info line, then the rolls in a grid.
+local function newRollCell(row)
+    local cell = CreateFrame("Frame", nil, row)
+    cell:SetHeight(RO_CELL_H - 2)
+    cell.hl = W.Fill(cell, "good", 0.14)
+    cell.rank = W.Text(cell, 10, "dim", "RIGHT")
+    cell.rank:SetWidth(18)
+    cell.rank:SetPoint("LEFT", 0, 0)
+    cell.roll = W.Text(cell, 12, "title", "RIGHT")
+    cell.roll:SetWidth(46)
+    cell.roll:SetPoint("RIGHT", -6, 0)
+    cell.name = W.Text(cell, 12, "text")
+    cell.name:SetPoint("LEFT", cell.rank, "RIGHT", 5, 0)
+    cell.name:SetPoint("RIGHT", cell.roll, "LEFT", -4, 0)
+    return cell
+end
+
+-- Collapsed by default; a click opens the rolls, and opening one closes the one open before (REQ-UI-12).
+local function newRollRow(f, c)
+    local row = CreateFrame("Button", nil, c)
+    row.stripe = W.Fill(row, "panel", 0.35)
+    row.hover = W.Fill(row, "accent", 0.10, "ARTWORK")
+    row.hover:Hide()
+    row.toggle = W.Text(row, 16, "accent", "CENTER")
+    row.toggle:SetWidth(20)
+    row.toggle:SetPoint("TOPRIGHT", -6, -10)
+    row.icon = W.ItemIconButton(row, 30)
+    row.icon:SetPoint("TOPLEFT", 4, -4)
+    row.line1 = W.Text(row, 12, "text")
+    row.line1:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 0)
+    row.line1:SetPoint("RIGHT", -30, 0)
+    row.line2 = W.Text(row, 10, "dim")
+    row.line2:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 0)
+    row.line2:SetPoint("RIGHT", -30, 0)
+    W.ItemHover(row) -- REQ-UI-20
+    row:SetScript("OnEnter", function(self) self.hover:Show() end)
+    row:SetScript("OnLeave", function(self) self.hover:Hide() end)
+    row:SetScript("OnClick", function(self)
+        f.openRoll = f.openRoll ~= self.id and self.id or nil
+        UI.Refresh()
+    end)
+    row.cells = {}
+    return row
+end
+
+-- Fills a roll-off row and returns its height; the rolls only when open.
+local function fillRollRow(S, row, r, width, open)
+    row.id = r.id
+    row.icon:SetItem(r.item)
+    row.toggle:SetText(open and "\226\128\147" or "+") -- en dash / plus
+    local top = r.rolls[1]
+    local who = r.winner and UI.PlayerText(S, r.winner) or Theme.Color("warn", L.TIE)
+    if top then who = who .. Theme.Color("dim", " (" .. top.r .. (top.os and " OS" or "") .. ")") end
+    row.line1:SetText(W.ItemLink(r.item) .. "  »  " .. who)
+    local info = { UI.Time(r.t), r.kind == "prio" and L.RO_KIND_PRIO or L.FREE_ROLL, L.RO_ROLLS_N:format(#r.rolls) }
+    if r.kind == "prio" and r.allowed and #r.allowed > 0 then info[#info + 1] = L.RO_FOR:format(UI.Names(r.allowed)) end
+    row.line2:SetText(table.concat(info, "  ·  "))
+    if not open then
+        for _, cell in ipairs(row.cells) do cell:Hide() end
+        row:SetHeight(LOOT_H - 4)
+        return LOOT_H - 4
     end
-    return out
+    -- rolls arrive sorted (main spec first, highest first); on a tie the top rolls are marked
+    local cols = math.max(1, math.floor((width - ICON_X - 4) / RO_CELL_MIN))
+    local cellW = math.floor((width - ICON_X - 4) / cols)
+    for i, e in ipairs(r.rolls) do
+        local cell = pool(row.cells, i, function() return newRollCell(row) end)
+        cell:ClearAllPoints()
+        cell:SetPoint("TOPLEFT", row, "TOPLEFT", ICON_X + ((i - 1) % cols) * cellW,
+            -(40 + math.floor((i - 1) / cols) * RO_CELL_H))
+        cell:SetWidth(cellW - 4)
+        cell:Show()
+        local won = r.winner == e.p
+        local tied = not r.winner and top and e.r == top.r and (not e.os) == (not top.os)
+        cell.hl:SetShown(won or tied)
+        Theme.Paint(cell.hl, won and "good" or "warn", 0.14)
+        cell.rank:SetText(i .. ".")
+        cell.name:SetText(e.os and Theme.Color("dim", e.p) or UI.Name(e.p))
+        local roll = e.os and Theme.Color("dim", e.r .. " OS") or tostring(e.r)
+        cell.roll:SetText((won or tied) and Theme.Color(won and "good" or "warn", e.r .. (e.os and " OS" or "")) or roll)
+    end
+    for i = #r.rolls + 1, #row.cells do row.cells[i]:Hide() end
+    local h = 40 + math.ceil(#r.rolls / cols) * RO_CELL_H + 4
+    row:SetHeight(h)
+    return h
 end
 
 local function wrongLines(S, raid)
@@ -245,23 +332,29 @@ local function newLootRow(c)
     row:SetHeight(LOOT_H - 4)
     row.stripe = W.Fill(row, "panel", 0.35)
     row.icon = W.ItemIconButton(row, 30)
-    row.icon:SetPoint("LEFT", 4, 0)
+    row.icon:SetPoint("TOPLEFT", 4, -4)
     row.line1 = W.Text(row, 12, "text")
     row.line1:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 0)
     row.line1:SetPoint("RIGHT", -84, 0)
     row.line1:SetWordWrap(false)
+    -- details wrap instead of being cut off (REQ-UI-12); the width is set in refresh
     row.line2 = W.Text(row, 10, "dim")
-    row.line2:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 0)
-    row.line2:SetPoint("RIGHT", -84, 0)
-    row.line2:SetWordWrap(false)
+    row.line2:SetPoint("TOPLEFT", row.line1, "BOTTOMLEFT", 0, -4)
+    row.line2:SetWordWrap(true)
+    row.line2:SetJustifyV("TOP")
+    W.ItemHover(row) -- REQ-UI-20
     row.fix = W.Button(row, L.CHANGE, 72, function(self) fixReceiver(self.copy) end)
     row.fix:SetHeight(22)
-    row.fix:SetPoint("RIGHT", -4, 0)
+    row.fix:SetPoint("TOPRIGHT", -4, -8)
     return row
 end
 
 local function lootInfo(S, c)
     local parts = { UI.Time(c.t) }
+    -- traded on: name the current holder first, so it is never the part that gets lost (REQ-UI-12)
+    if c.holder and c.holder ~= c.receiver then
+        parts[#parts + 1] = Theme.Color("accent", L.NOW_WITH:format(UI.Name(c.holder)))
+    end
     if #(c.wanted or {}) > 0 then
         local names = {}
         for i, p in ipairs(c.wanted) do
@@ -280,7 +373,6 @@ local function lootInfo(S, c)
     elseif c.via == "roll" then
         parts[#parts + 1] = L.VIA_ROLL
     end
-    if c.holder and c.holder ~= c.receiver then parts[#parts + 1] = L.NOW_WITH:format(UI.Name(c.holder)) end
     return table.concat(parts, "  ·  ")
 end
 
@@ -397,6 +489,7 @@ local function refresh(f)
         at(f.noLoot)
         y = y + 22
     end
+    local width = detailWidth(c)
     for i, copy in ipairs(loot) do
         local row = pool(f.loot, i, function() return newLootRow(c) end)
         at(row)
@@ -406,28 +499,48 @@ local function refresh(f)
         row.icon:SetItem(copy.item)
         local who = copy.receiver and UI.PlayerText(S, copy.receiver) or Theme.Color("bad", L.NOBODY)
         row.line1:SetText(W.ItemLink(copy.item) .. "  »  " .. who)
+        row.line2:SetWidth(width - ICON_X - 84)
         row.line2:SetText(lootInfo(S, copy))
         row.fix.copy = copy
         row.fix:SetShown(staff)
-        y = y + LOOT_H
+        local h = math.max(LOOT_H - 4, math.ceil(4 + 14 + 4 + textHeight(row.line2, 12) + 6))
+        row:SetHeight(h)
+        y = y + h + 4
     end
     for i = #loot + 1, #f.loot do f.loot[i]:Hide() end
 
-    for _, sec in ipairs({ { f.rollHead, f.rollText, rollLines(S, raid), L.RAID_ROLLS },
-        { f.wrongHead, f.wrongText, wrongLines(S, raid), L.WRONG_NEEDS_N } }) do
-        local head, text, lines, label = sec[1], sec[2], sec[3], sec[4]
-        head:SetShown(#lines > 0)
-        text:SetShown(#lines > 0)
-        if #lines > 0 then
-            y = y + 10
-            at(head)
-            head:SetText(label:format(#lines))
-            y = y + 26
-            at(text)
-            text:SetPoint("RIGHT", c, "RIGHT", -6, 0)
-            text:SetText(table.concat(lines, "\n"))
-            y = y + #lines * 30
-        end
+    -- roll-offs, one row each (REQ-LOOT-15, REQ-UI-12)
+    local rolls = raid.rolls or {}
+    f.rollHead:SetShown(#rolls > 0)
+    if #rolls > 0 then
+        y = y + 10
+        at(f.rollHead)
+        f.rollHead:SetText(L.RAID_ROLLS:format(#rolls))
+        y = y + 26
+    end
+    for i, r in ipairs(rolls) do
+        local row = pool(f.rollRows, i, function() return newRollRow(f, c) end)
+        at(row)
+        row:SetPoint("RIGHT", c, "RIGHT", -6, 0)
+        row:Show()
+        row.stripe:SetAlpha(i % 2 == 0 and 0.35 or 0.15)
+        y = y + fillRollRow(S, row, r, width, f.openRoll == r.id) + 4
+    end
+    for i = #rolls + 1, #f.rollRows do f.rollRows[i]:Hide() end
+
+    -- wrong Needs (REQ-LOOT-33)
+    local wrong = wrongLines(S, raid)
+    f.wrongHead:SetShown(#wrong > 0)
+    f.wrongText:SetShown(#wrong > 0)
+    if #wrong > 0 then
+        y = y + 10
+        at(f.wrongHead)
+        f.wrongHead:SetText(L.WRONG_NEEDS_N:format(#wrong))
+        y = y + 26
+        at(f.wrongText)
+        f.wrongText:SetWidth(width)
+        f.wrongText:SetText(table.concat(wrong, "\n"))
+        y = y + textHeight(f.wrongText, #wrong * 30) + 6
     end
     f.scroll:SetContentHeight(y + 10)
 end

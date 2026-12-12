@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.12-beta (2026-12-12)
+
+- Loot panel next to the loot window: each item now shows its full name, a status line (best prio or free roll,
+  seconds left while rolling, then the winner or tie) and one line per candidate with prio, name, roll and a
+  "Give" button. Officers can hand items out with master loot without opening "Details". Giving to anyone other
+  than the winner (or the only best-prio player) asks first.
+- Every item name shows its tooltip on hover, wherever it appears (My BiS, Loot tab, Raids, Manage, Log, loot panel,
+  roll popups, dialogs). Shift-click puts the link in the chat box.
+- Roster tab: long BiS lists no longer break the row. Extra items go into a "+n" chip that opens the full list.
+- Manage tab: every setting, the group-loot mode and the loot officer field explain themselves on hover (range,
+  default, current value).
+- Raids tab: roll-offs are compact rows; click one to see every roll in a grid with the winner highlighted. Traded
+  items name their current holder, and long BiS lines wrap instead of being cut off.
+
 ## 0.1.11-beta (2026-12-12)
 
 - The footer no longer shows "Checksum …, N events". It now says whether you are up to date with the other addon

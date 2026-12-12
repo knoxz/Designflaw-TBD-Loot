@@ -444,6 +444,33 @@ assert(confirmed[6] == 1, "BoP confirmed for the addon's own roll")
 ns.Loot.slots[1] = { slot = 1, link = rollLinks[6], item = 19021 }
 ns.Env.Fire("TBD_LOOT")
 assert(G.TBDLootLootPanel and G.TBDLootLootPanel.shown and G.TBDLootLootPanel.rows[1].shown, "loot panel shown")
+-- candidates with a Give button right in the panel (REQ-LOOT-20)
+do
+    local given = {}
+    G.GiveMasterLoot = function(slot, ci) given[#given + 1] = slot .. ":" .. ci end
+    G.GetMasterLootCandidate = function(_, ci) return ci == 1 and ns.Env.Me() or nil end
+    G.C_PartyInfo.GetLootMethod = function() return 2 end
+    local oldSlotLink = G.GetLootSlotLink
+    G.GetLootSlotLink = function(slot) return ns.Loot.slots[slot] and ns.Loot.slots[slot].link end
+    ns.Loot.slots[2] = { slot = 2, link = "|cffa335ee|Hitem:30000::::|h[Won]|h|r", item = 30000 } -- free roll I won
+    ns.Env.Fire("TBD_LOOT")
+    local block = G.TBDLootLootPanel.rows[2]
+    local line = block.lines[1]
+    assert(block.shown and line.shown and line.cand and line.cand.player == ns.Env.Me(), "candidate line in the panel")
+    assert(line.roll.text:find("77", 1, true) and line.roll.text:find(ns.L.RO_WINNER_MARK, 1, true), "roll and winner mark")
+    assert(line.give.shown and line.give.style == "primary", "Give for the roll-off winner")
+    click(line.give)
+    assert(given[1] == "2:1", "panel Give hands the item out: " .. tostring(given[1]))
+    block.expected = {} -- not the addon's pick: asks first
+    click(line.give)
+    assert(#given == 1 and G.TBDLootConfirm.shown, "confirm before giving against the decision")
+    click(G.TBDLootConfirm.yes)
+    assert(given[2] == "2:1", "given after confirm")
+    G.GiveMasterLoot, G.GetMasterLootCandidate, G.GetLootSlotLink = nil, nil, oldSlotLink
+    G.C_PartyInfo.GetLootMethod = function() return 3 end
+    ns.Loot.slots[2] = nil
+    ns.Env.Fire("TBD_LOOT")
+end
 click(G.TBDLootLootPanel.rows[1].details)
 assert(ns.UI.pages.loot.frame.shown, "details open the Loot tab")
 wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
@@ -458,6 +485,48 @@ rollLinks[7] = rollLinks[5]
 fire("START_LOOT_ROLL", 7, 60000)
 assert(not ns.GroupLoot.rolls[7] and lootRolls[7] == nil, "no group-loot action without a raid")
 
+-- REQ-UI-21: a long BiS list ends in a "+n" chip whose flyout lists every item; REQ-UI-20, -22: tooltips
+do
+    assert(ns.Store.Author("SETTING", { key = "bisSize", value = 9 }))
+    for id = 40001, 40008 do ns.Store.Author("BIS_ADD", { item = id }) end
+    local list = Q.List(ns.Store.State(), "Design Paws")
+    assert(#list == 9, "nine items listed: " .. #list)
+    ns.UI.Show("roster")
+    local row
+    for _, r in ipairs(ro.list.rows) do if r.player == "Design Paws" and r.shown then row = r end end
+    local icons = 0
+    for _, b in ipairs(row.icons) do if b.shown then icons = icons + 1 end end
+    assert(icons == 4 and row.more.shown and row.more.text.text == "+5", "4 icons + chip for staff: " .. icons)
+    row.more.scripts.OnEnter(row.more)
+    local fly = G.TBDLootItemFlyout
+    assert(fly.shown and fly.rows[9].shown and fly.rows[9].item == list[9] and not (fly.rows[10] and fly.rows[10].shown),
+        "flyout lists the whole list")
+    assert(fly.title.text:find(ns.L.BIS_LIST_N:format(9, 9), 1, true), "flyout title: " .. fly.title.text)
+    fly.rows[1].scripts.OnEnter(fly.rows[1])
+    -- item names in text show the item tooltip
+    for _, key in ipairs({ "bis", "loot", "log" }) do
+        ns.UI.Show(key)
+        local page = ns.UI.pages[key].frame
+        local host = key == "loot" and page or page.list.rows[1]
+        assert(host.scripts.OnHyperlinkEnter, "item links hoverable: " .. key)
+        host.scripts.OnHyperlinkEnter(host, "item:19019")
+        host.scripts.OnHyperlinkLeave(host)
+    end
+    -- every setting explains itself
+    ns.UI.Show("raid")
+    local mf = ns.UI.pages.raid.frame
+    for key in pairs(ns.Rules.SETTINGS) do
+        assert(ns.L["SET_TIP_" .. key] ~= "SET_TIP_" .. key, "setting tip text: " .. key)
+        mf.settings[key].edit.scripts.OnEnter(mf.settings[key].edit)
+        assert(tip[1] == ns.L["SET_" .. key] and tip[2] == ns.L["SET_TIP_" .. key], "setting tooltip: " .. key)
+    end
+    mf.settings.minQuality.set.scripts.OnEnter(mf.settings.minQuality.set)
+    assert(tip[3]:find(ns.L.QUALITY_4, 1, true), "quality names: " .. tostring(tip[3]))
+    assert(tip[#tip - 1]:find(ns.L.SET_TIP_CURRENT, 1, true), "current value line")
+    mf.mode.scripts.OnEnter(mf.mode)
+    assert(tip[1] == ns.L.GL_MODE_TIP_TITLE, "mode tooltip")
+end
+
 -- Raids tab (REQ-UI-12): history and officer corrections after the raid
 ns.UI.Show("raids")
 local rf = ns.UI.pages.raids.frame
@@ -467,6 +536,29 @@ assert(rf.list.rows[1].info.text == ns.L.RAID_COUNTS:format(0, 1), "raid row: " 
 local lootRow = rf.loot[1]
 assert(lootRow.line1.text:find("Design Paws", 1, true), "receiver shown")
 assert(lootRow.line2.text:find("Bert Beta", 1, true), "wanted by shown: " .. lootRow.line2.text)
+-- REQ-UI-12: one row per roll-off, collapsed; a click opens the rolls in a grid with the winner marked
+local rollRow = rf.rollRows[1]
+assert(rollRow and rollRow.shown and rollRow.line1.text:find("Design Paws", 1, true), "roll-off row")
+assert(rollRow.line1.text:find("(77)", 1, true), "top roll in the summary")
+assert(not (rollRow.cells[1] and rollRow.cells[1].shown) and rollRow.toggle.text == "+", "collapsed by default")
+click(rollRow)
+assert(rf.openRoll == rollRow.id and rollRow.cells[1].shown, "opened")
+assert(rollRow.cells[1].roll.text:find("77", 1, true) and rollRow.cells[1].hl.shown, "roll cell with winner marked")
+rf.openRoll = "other"; ns.UI.Show("raids")
+assert(not rollRow.cells[1].shown, "opening another closes this one")
+click(rollRow); click(rollRow)
+assert(rf.openRoll == nil and not rollRow.cells[1].shown, "second click closes")
+-- REQ-UI-12: a traded item names its holder first in the details, and the row grows to fit
+local lootItemId = lootRow.icon.item
+ns.Store.Author("TRADE", { p1 = "Bert Beta", p2 = "Design Paws", i1 = {}, i2 = { lootItemId } })
+ns.UI.Show("raids")
+local holderText = ns.L.NOW_WITH:format(ns.UI.Name("Bert Beta"))
+assert(lootRow.line2.text:find(holderText, 1, true), "holder shown: " .. lootRow.line2.text)
+assert(lootRow.line2.text:find(holderText, 1, true) < lootRow.line2.text:find(ns.L.WANTED_BY:format(""), 1, true),
+    "holder before the BiS names")
+ns.Store.Author("TRADE", { p1 = "Bert Beta", p2 = "Design Paws", i1 = { lootItemId }, i2 = {} })
+ns.UI.Show("raids")
+assert(not lootRow.line2.text:find(holderText, 1, true), "traded back")
 -- add an attendee, then remove them again
 rf.attName:SetText("Bert Beta"); click(rf.attAdd)
 ns.UI.Show("raids")

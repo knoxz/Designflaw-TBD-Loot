@@ -12,7 +12,19 @@ local COLS = {
     { key = "COL_PRIO", x = 428, w = 40 },
     { key = "COL_LIST", x = 474, w = 170 },
 }
-local MAX_ICONS = 7 -- leaves room for the remove button
+-- REQ-UI-21: the list column holds as many icons as fit before the remove button; longer lists end in a "+n" chip.
+local MAX_ICONS = 7
+local ICON, ICON_STEP = 22, 28
+local LIST_X = COLS[#COLS].x + 2 -- room for the received ring (REQ-UI-16)
+local ROW_W = 668 -- the row's width in the window, used until the row knows its own
+
+-- How many icons fit in a row: up to the remove button (staff) or the row's right edge.
+local function iconsThatFit(row, staff)
+    local w = row:GetWidth()
+    if type(w) ~= "number" or w < 300 then w = ROW_W end
+    local right = w - (staff and 36 or 6)
+    return math.max(1, math.min(MAX_ICONS, math.floor((right - LIST_X - ICON) / ICON_STEP) + 1))
+end
 
 local function inGuild(name)
     local names = Env.GuildNames()
@@ -121,10 +133,22 @@ local function build(f)
         end
         row.icons = {}
         for i = 1, MAX_ICONS do
-            local b = W.ItemIconButton(row, 22)
-            b:SetPoint("LEFT", COLS[#COLS].x + 2 + (i - 1) * 28, 0) -- room for the received ring (REQ-UI-16)
+            local b = W.ItemIconButton(row, ICON)
+            b:SetPoint("LEFT", LIST_X + (i - 1) * ICON_STEP, 0)
             row.icons[i] = b
         end
+        -- "+n" chip: hovering it opens the whole list (REQ-UI-21)
+        row.more = CreateFrame("Button", nil, row)
+        row.more:SetSize(ICON, ICON)
+        row.more.bg = W.Fill(row.more, "button", 1)
+        row.more.border = W.Border(row.more, "accent", 0.8)
+        row.more.text = W.Text(row.more, 11, "title", "CENTER")
+        row.more.text:SetPoint("CENTER", 1, 0)
+        row.more:SetScript("OnEnter", function(self)
+            Theme.Paint(self.bg, "buttonHover")
+            if self.items then W.ItemFlyout(self, self.title, self.items) end
+        end)
+        row.more:SetScript("OnLeave", function(self) Theme.Paint(self.bg, "button") end)
         row.remove = W.Button(row, "×", 24, function(self)
             local p = self.player
             UI.Confirm(L.CONFIRM_REMOVE_MEMBER:format(p), function()
@@ -149,13 +173,27 @@ local function build(f)
         row.cells[4]:SetText(info.received)
         row.cells[5]:SetText(info.penalty > 0 and ("+" .. info.penalty) or "0")
         row.cells[6]:SetText(Theme.Color("accent2", info.base))
+        local staff = Store.IsStaff()
+        local list = info.list
+        local fit = iconsThatFit(row, staff)
+        local shown = #list <= fit and #list or fit - 1
         for i, b in ipairs(row.icons) do
-            local id = info.list[i]
+            local id = i <= shown and list[i] or nil
             b:SetShown(id ~= nil)
             if id then b:SetItem(id, Q.Received(S, info.player, id)) end
         end
+        row.more:SetShown(shown < #list)
+        if shown < #list then
+            local items = {}
+            for i, id in ipairs(list) do items[i] = { id = id, mark = Q.Received(S, info.player, id) } end
+            row.more.items = items
+            row.more.title = UI.Name(info.player) .. "  " .. Theme.Color("dim", L.BIS_LIST_N:format(#list, Q.Setting(S, "bisSize")))
+            row.more.text:SetText("+" .. (#list - shown))
+            row.more:ClearAllPoints()
+            row.more:SetPoint("LEFT", LIST_X + shown * ICON_STEP, 0)
+        end
         row.remove.player = info.player
-        row.remove:SetShown(Store.IsStaff())
+        row.remove:SetShown(staff)
         row.remove:SetEnabled(Store.ready)
     end)
 end
