@@ -1,13 +1,14 @@
 -- Master-loot helper panel next to the loot window (REQ-LOOT-20). Owner/officers, running raid only.
 -- One block per item: name, status, "Rolls" and "Details", then the candidates, each with a "Give" button.
+-- Under master-loot handling "later" (REQ-LOOT-22..24) each item has a target and "Distribute all" gives them out.
 local _, ns = ...
-local Theme, W, Env, Store, L, LR = ns.Theme, ns.W, ns.Env, ns.Store, ns.L, ns.LootRules
+local Theme, W, Env, Store, L, LR, Q = ns.Theme, ns.W, ns.Env, ns.Store, ns.L, ns.LootRules, ns.Query
 
 local Panel = {}
 ns.LootPanel = Panel
 
 local ITEMS, LINES = 8, 6 -- blocks, and candidate lines per block (the last one may be "+n more")
-local WIDTH, PAD = 380, 10
+local WIDTH, PAD = 440, 10
 local HEAD_H, LINE_H, GAP = 38, 20, 8
 local frame
 
@@ -39,8 +40,9 @@ local function give(button)
     local r, c = line.block, line.cand
     if not (r and c and r.slot) then return end
     local slot, item, player = r.slot, r.item, c.player
+    local hold = r.hold and player == Env.Me() -- REQ-LOOT-25
     local function go()
-        if slotHolds(slot, item) then ns.Loot.Give(slot, player) end
+        if slotHolds(slot, item) then ns.Loot.Give(slot, player, hold) end
     end
     if r.expected and r.expected[player] then
         go()
@@ -73,6 +75,15 @@ local function buildLine(r)
     return l
 end
 
+-- REQ-LOOT-24: every item of the loot window to its target, one slot after another.
+local function distribute()
+    for i, p in ipairs(frame.plan or {}) do
+        C_Timer.After((i - 1) * 0.3, function()
+            if slotHolds(p.slot, p.item) then ns.Loot.Give(p.slot, p.player, p.hold) end
+        end)
+    end
+end
+
 local function build()
     frame = CreateFrame("Frame", "TBDLootLootPanel", UIParent)
     frame:SetSize(WIDTH, 100)
@@ -95,6 +106,16 @@ local function build()
     frame.title:SetText(L.TITLE .. " · " .. L.LOOT_HELP)
     frame.close = W.Button(frame, "×", 24, function() frame:Hide() end)
     frame.close:SetPoint("TOPRIGHT", -6, -6)
+    frame.distribute = W.Button(frame, L.DISTRIBUTE_ALL, 120, distribute, "primary")
+    frame.distribute:SetPoint("RIGHT", frame.close, "LEFT", -6, 0)
+    frame.distribute:SetHeight(22)
+    frame.distribute:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.DISTRIBUTE_ALL, 1, 1, 1)
+        GameTooltip:AddLine(L.DISTRIBUTE_TIP, 0.8, 0.8, 0.9, true)
+        GameTooltip:Show()
+    end)
+    frame.distribute:HookScript("OnLeave", function() GameTooltip:Hide() end)
     frame.note = W.Text(frame, 11, "warn")
     frame.note:SetPoint("BOTTOMLEFT", PAD, 8)
     frame.note:SetPoint("BOTTOMRIGHT", -PAD, 8)
@@ -119,9 +140,40 @@ local function build()
         end, "primary")
         r.rolls:SetPoint("RIGHT", r.details, "LEFT", -4, 0)
         r.rolls:SetHeight(18)
+        r.de = W.Button(r, L.DE_SHORT, 40, function(self) -- REQ-LOOT-53
+            local row = self.row
+            local S = Store.State()
+            local raid = S.activeRaid and S.raids[S.activeRaid]
+            if not (raid and raid.de and row.slot) then return end
+            local slot, item, de, rid = row.slot, row.item, raid.de, raid.id
+            W.Confirm(L.CONFIRM_DE:format(W.ItemLink(item), ns.UI.Name(de)), function()
+                if not slotHolds(slot, item) then return end
+                if not Q.OpenDisenchant(Store.State(), rid, item) then
+                    Store.Author("DISENCHANT", { raid = rid, item = item, player = de })
+                end
+                ns.Loot.Give(slot, de)
+            end)
+        end)
+        r.me = W.Button(r, L.TO_ME, 40, function(self) -- REQ-LOOT-29
+            local row = self.row
+            if row.slot and slotHolds(row.slot, row.item) then ns.Loot.Give(row.slot, Env.Me(), row.meHold) end
+        end)
+        r.me:SetPoint("RIGHT", r.rolls, "LEFT", -4, 0)
+        r.me:SetHeight(18)
+        r.me.row = r
+        r.me:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(L.TO_ME, 1, 1, 1)
+            GameTooltip:AddLine(L.TO_ME_TIP, 0.8, 0.8, 0.9, true)
+            GameTooltip:Show()
+        end)
+        r.me:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        r.de:SetPoint("RIGHT", r.me, "LEFT", -4, 0)
+        r.de:SetHeight(18)
+        r.de.row = r
         r.status = W.Text(r, 11, "dim")
         r.status:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -6)
-        r.status:SetWidth(WIDTH - 2 * PAD - 36 - 128) -- left of "Rolls" and "Details"
+        r.status:SetWidth(WIDTH - 2 * PAD - 36 - 216) -- left of "DE", "Me", "Rolls" and "Details"
         W.ItemHover(r) -- REQ-UI-20
         r.rolls.row, r.details.row = r, r
         r.lines = {}
@@ -136,8 +188,8 @@ local function build()
     frame:Hide()
 end
 
--- Status line: best prio or free roll, then the roll-off state.
-local function statusText(d, ro)
+-- Status line: best prio or free roll, then the roll-off state; under "later" the target (REQ-LOOT-24).
+local function statusText(d, ro, target, hold)
     local parts = {}
     if d.kind == "prio" then
         parts[1] = Theme.Color("accent2", L.PANEL_PRIO:format(d.prio))
@@ -152,21 +204,27 @@ local function statusText(d, ro)
         parts[#parts + 1] = Theme.Color("warn", L.TIE)
     elseif ro and res and res.rolls[1] then
         parts[#parts + 1] = Theme.Color("good", L.RO_WINNER_MARK .. " " .. ns.UI.Name(res.rolls[1].p))
-    elseif d.kind == "prio" and LR.NeedsRollOff(d) then
+    elseif d.kind == "prio" and LR.NeedsRollOff(d) and not target then
         parts[#parts + 1] = Theme.Color("warn", L.PANEL_ROLL_NEEDED)
+    end
+    if target then
+        parts[#parts + 1] = Theme.Color(hold and "warn" or "good", "→ " .. (hold and L.PANEL_HOLD or ns.UI.Name(target)))
     end
     return table.concat(parts, "  ·  ")
 end
 
--- Who may get the item without a question: the roll-off winner, or the only best-prio candidate.
-local function expected(d, ro)
+-- Who may get the item without a question: the roll-off winner, or the only best-prio candidate, or under
+-- "later" the target (REQ-LOOT-23). Returns the set and the one player "Distribute all" gives it to.
+local function expected(d, ro, target, de)
     local res = ro and ro.ended and (ro.result or LR.Result(ro))
-    if res then
-        if res.tie then return {} end
-        local out = {}
-        for _, p in ipairs(res.winners or {}) do out[p] = true end
-        return out
+    if res and #res.rolls == 0 and not ro.cancelled and d.kind == "free" and de then -- REQ-LOOT-52, -53
+        return { [de] = true }, de, true, true
     end
+    if res and #res.winners > 0 then
+        if res.tie and not target then return {} end
+        if not res.tie then return { [res.winners[1]] = true }, res.winners[1], true end
+    end
+    if target then return { [target] = true }, target end
     if d.kind == "prio" and not LR.NeedsRollOff(d) and d.allowed[1] then return { [d.allowed[1]] = true } end
     return {}
 end
@@ -209,17 +267,37 @@ function Panel.Refresh()
     local count = math.min(#ns.Loot.slots, ITEMS)
     local perItem = maxLines(count)
     local y, pretend, noML = -34, false, false
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    local ml, me = raid and raid.ml, Env.Me()
+    local plan = {}
     for i, r in ipairs(frame.rows) do
         local s = ns.Loot.slots[i]
         r:SetShown(s ~= nil)
         if s then
             local d = LR.Decide(S, s.item, present, Env.Now())
             local ro = ns.RollOff.For(s.item)
+            local target, held = LR.MLTarget(d, ml, me) -- REQ-LOOT-23
+            local to, rolled
             r.item, r.slot, r.decision = s.item, s.slot, d
-            r.expected = expected(d, ro)
+            local toDE
+            r.expected, to, rolled, toDE = expected(d, ro, target, raid and raid.de)
+            r.hold = held and not rolled and to == me -- a roll-off winner on the spot is a real receive
+            if to and s.slot and (target or toDE) then
+                plan[#plan + 1] = { slot = s.slot, item = s.item, player = to, hold = r.hold }
+            end
             r.icon:SetItem(s.item)
             r.name:SetText(W.ItemLink(s.item))
-            r.status:SetText(statusText(d, ro))
+            r.status:SetText(statusText(d, ro, not rolled and target or nil, held)
+                .. (toDE and Theme.Color("warn", "  ·  → " .. L.DE_SHORT .. " " .. ns.UI.Name(raid.de)) or ""))
+            -- REQ-LOOT-29: "Me" holds it, unless I am its only best-prio candidate or won its roll-off
+            local _, unclear = LR.MLTarget(d, "later", me)
+            local res = ro and ro.ended and (ro.result or LR.Result(ro))
+            local iWon = res and not res.tie and res.winners[1] == me
+            r.meHold = unclear and not iWon or nil
+            r.me:SetEnabled(s.slot ~= nil and canML)
+            r.de:SetShown(raid ~= nil and raid.de ~= nil)
+            r.de:SetEnabled(s.slot ~= nil and canML)
+            r.de:SetStyle(toDE and "primary" or nil)
             r.rolls:SetEnabled(ns.RollOff.CanStart(d))
             local cands = {}
             for _, c in ipairs(ns.LootTab.Rows(d, ro)) do
@@ -250,6 +328,9 @@ function Panel.Refresh()
             y = y - h - GAP
         end
     end
+    frame.plan = plan
+    frame.distribute:SetShown(ml == "later")
+    frame.distribute:SetEnabled(#plan > 0 and canML and not pretend)
     local note = pretend and L.PANEL_PRETEND or (noML and L.ML_UNAVAILABLE) or ""
     frame.note:SetText(note)
     local noteH = note ~= "" and (frame.note:GetStringHeight() or 14) + 8 or 0

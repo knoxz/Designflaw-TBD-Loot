@@ -210,9 +210,31 @@ K.BIS_REMOVE_DECLINE = {
 }
 
 local function isMode(v) return v == nil or Rules.LOOT_MODES[v] == true end
+local function isML(v) return v == nil or Rules.ML_MODES[v] == true end -- REQ-LOOT-22
+
+-- REQ-ITEM-22: one step in a copy's history.
+local function step(copy, e)
+    copy.history = copy.history or {}
+    copy.history[#copy.history + 1] = e
+end
+
+-- REQ-LOOT-51: a copy reaching a disenchanter settles that raid's first open DISENCHANT for its item.
+local function deSettle(S, copy, t)
+    local raid = copy.raid and S.raids[copy.raid]
+    if not raid or copy.de or not copy.holder then return end
+    for _, d in ipairs(raid.disenchants or {}) do
+        if not d.key and d.item == copy.item and d.player == copy.holder then
+            d.key, copy.de, copy.held = copy.key, true, nil -- REQ-ITEM-21
+            step(copy, { k = "de", t = t, p = copy.holder })
+            return
+        end
+    end
+end
 
 K.RAID_START = {
-    check = function(d) return isMode(d.mode) and (d.lead == nil or isName(d.lead)) end,
+    check = function(d)
+        return isMode(d.mode) and isML(d.ml) and (d.lead == nil or isName(d.lead)) and (d.de == nil or isName(d.de))
+    end,
     apply = function(S, ev, id)
         if not isStaff(S, ev.a) then return "officer only" end
         if S.activeRaid then return "raid running" end
@@ -220,7 +242,8 @@ K.RAID_START = {
         if not isStaff(S, lead) then return "lead not an officer" end -- REQ-LOOT-03
         S.raids[id] = {
             id = id, startT = ev.t, startedBy = ev.a, attendees = {}, bench = {}, manual = {}, phase = S.phase.n,
-            mode = ev.d.mode or "gate", lead = lead, rolls = {}, wrongNeeds = {},
+            mode = ev.d.mode or "gate", lead = lead, ml = ev.d.ml or "spot", rolls = {}, wrongNeeds = {},
+            de = ev.d.de, disenchants = {}, -- REQ-LOOT-50
         }
         S.raidList[#S.raidList + 1] = id
         S.activeRaid = id
@@ -315,15 +338,20 @@ K.RAID_RESTORE = {
     end,
 }
 
--- REQ-LOOT-03: group-loot mode and loot officer of the running raid.
+-- REQ-LOOT-03: group-loot mode and loot officer of the running raid; REQ-LOOT-22: master-loot handling.
 K.RAID_MODE = {
-    check = function(d) return isRaidId(d.raid) and d.mode ~= nil and isMode(d.mode) and isName(d.lead) end,
+    check = function(d)
+        return isRaidId(d.raid) and d.mode ~= nil and isMode(d.mode) and isML(d.ml) and isName(d.lead)
+            and (d.de == nil or d.de == false or isName(d.de))
+    end,
     apply = function(S, ev)
         if not isStaff(S, ev.a) then return "officer only" end
         if S.activeRaid ~= ev.d.raid then return "raid not running" end
         if not isStaff(S, ev.d.lead) then return "lead not an officer" end
         local raid = S.raids[ev.d.raid]
         raid.mode, raid.lead = ev.d.mode, ev.d.lead
+        raid.ml = ev.d.ml or raid.ml or "spot" -- without ml (older clients): keep it
+        if ev.d.de == false then raid.de = nil elseif ev.d.de then raid.de = ev.d.de end -- REQ-LOOT-50
     end,
 }
 
@@ -376,7 +404,7 @@ K.WRONG_NEED = {
 
 local function lootCheck(d)
     return isRaidId(d.raid) and isItem(d.item) and isName(d.player) and U.IsPosInt(d.seq)
-        and (d.how == nil or type(d.how) == "string")
+        and (d.how == nil or type(d.how) == "string") and (d.hold == nil or d.hold == true)
 end
 
 function Replay.CopyKey(raid, item, player, seq)
@@ -406,14 +434,28 @@ local function lootApply(assign)
     return function(S, ev)
         if assign and not isStaff(S, ev.a) then return "officer only" end
         local d = ev.d
+        if assign and d.hold and d.player ~= ev.a then return "hold for self only" end -- REQ-LOOT-25
         local raid = S.raids[d.raid]
         if not raid then return "unknown raid" end
         if raid.deleted then return "raid deleted" end -- REQ-RAID-15
         if not inRaidWindow(raid, ev.t) then return "outside raid time" end
         local key = Replay.CopyKey(d.raid, d.item, d.player, d.seq)
         local copy = S.copies[key]
-        if not copy then copy = newCopy(S, key, d, ev.t, S.phase.n, d.how or "loot") end
+        if not copy then
+            copy = newCopy(S, key, d, ev.t, S.phase.n, d.how or "loot")
+            step(copy, { k = "drop", t = ev.t, p = d.player, how = assign and "master" or (d.how or "loot"),
+                by = assign and ev.a or nil })
+        elseif assign and copy.history and copy.history[1] and copy.history[1].k == "drop" then
+            copy.history[1].how, copy.history[1].by = "master", ev.a -- the receive and the assignment are one drop
+        end
         if assign then copy.assignedBy = ev.a end
+        -- REQ-ITEM-19: held for a later roll-off, unless it already moved on or was corrected
+        if assign and d.hold and copy.holder == d.player and copy.via ~= "trade" and not copy.fixedBy and not copy.de
+            and not copy.held then
+            copy.held = true
+            step(copy, { k = "hold", t = ev.t, p = copy.holder })
+        end
+        deSettle(S, copy, ev.t)
     end
 end
 K.LOOT_RECEIVE = { check = lootCheck, apply = lootApply(false) }
@@ -429,7 +471,54 @@ K.LOOT_FIX = {
         local copy = S.copies[ev.d.key]
         if not copy then return "unknown item copy" end
         copy.holder, copy.receiver = ev.d.player, ev.d.player
-        copy.fixedBy, copy.via = ev.a, "fix"
+        copy.fixedBy, copy.via, copy.held = ev.a, "fix", nil -- REQ-ITEM-19: a fix ends the hold
+        step(copy, { k = "fix", t = ev.t, p = ev.d.player, by = ev.a })
+        if copy.de then -- REQ-LOOT-51: the correction decides again who has it
+            local raid = copy.raid and S.raids[copy.raid]
+            for _, dd in ipairs(raid and raid.disenchants or {}) do
+                if dd.key == copy.key then dd.key = nil end
+            end
+            copy.de = nil
+        end
+        deSettle(S, copy, ev.t)
+    end,
+}
+
+-- REQ-ITEM-20: staff mark a copy they hold as held for a later roll-off, any time.
+K.LOOT_HOLD = {
+    check = function(d) return type(d.key) == "string" and d.key ~= "" and #d.key <= 200 end,
+    apply = function(S, ev)
+        if not isStaff(S, ev.a) then return "officer only" end
+        local copy = S.copies[ev.d.key]
+        if not copy then return "unknown item copy" end
+        local raid = copy.raid and S.raids[copy.raid]
+        if raid and raid.deleted then return "raid deleted" end
+        if copy.holder ~= ev.a then return "own items only" end
+        if copy.held then return "already held" end
+        copy.held = true
+        step(copy, { k = "hold", t = ev.t, p = copy.holder })
+    end,
+}
+
+-- REQ-LOOT-51: one copy of this item from this raid goes to `player` to be disenchanted.
+K.DISENCHANT = {
+    check = function(d) return isRaidId(d.raid) and isItem(d.item) and isName(d.player) end,
+    apply = function(S, ev, id)
+        if not isStaff(S, ev.a) then return "officer only" end
+        local raid = S.raids[ev.d.raid]
+        if not raid then return "unknown raid" end
+        if raid.deleted then return "raid deleted" end
+        raid.disenchants = raid.disenchants or {}
+        local dd = { id = id, t = ev.t, by = ev.a, item = ev.d.item, player = ev.d.player }
+        raid.disenchants[#raid.disenchants + 1] = dd
+        local best -- the disenchanter already holds one: settled at once
+        for _, c in pairs(S.copies) do
+            if c.raid == raid.id and c.item == dd.item and c.holder == dd.player and not c.de
+                and (not best or c.key < best.key) then
+                best = c
+            end
+        end
+        if best then deSettle(S, best, ev.t) end
     end,
 }
 
@@ -446,6 +535,8 @@ K.LOOT_ADD = {
         while S.copies[Replay.CopyKey(d.raid, d.item, d.player, seq)] do seq = seq + 1 end
         local copy = newCopy(S, Replay.CopyKey(d.raid, d.item, d.player, seq), d, ev.t, raid.phase, "manual")
         copy.addedBy = ev.a
+        step(copy, { k = "drop", t = ev.t, p = d.player, how = "manual", by = ev.a })
+        deSettle(S, copy, ev.t)
     end,
 }
 
@@ -460,18 +551,19 @@ function Replay.TradeSignature(d)
     return d.p1 .. "|" .. d.p2 .. "|" .. table.concat(sortedCopy(d.i1), ",") .. "|" .. table.concat(sortedCopy(d.i2), ",")
 end
 
--- Pick the copy a giver hands over: current-phase copies first, then the lowest key (REQ-ITEM-08).
+-- Pick the copy a giver hands over: held copies first (REQ-ITEM-19), then current-phase copies, then the
+-- lowest key (REQ-ITEM-08).
+local function better(S, c, best)
+    if (c.held or false) ~= (best.held or false) then return c.held == true end
+    local cur, bcur = c.phase == S.phase.n, best.phase == S.phase.n
+    if cur ~= bcur then return cur end
+    return c.key < best.key
+end
+
 local function pickCopy(S, holder, item)
     local best
     for _, c in pairs(S.copies) do
-        if c.holder == holder and c.item == item then
-            if not best then
-                best = c
-            else
-                local cur, bcur = c.phase == S.phase.n, best.phase == S.phase.n
-                if (cur and not bcur) or (cur == bcur and c.key < best.key) then best = c end
-            end
-        end
+        if c.holder == holder and c.item == item and (not best or better(S, c, best)) then best = c end
     end
     return best
 end
@@ -496,7 +588,9 @@ K.TRADE = {
             for _, item in ipairs(items) do
                 local c = pickCopy(S, from, item)
                 if c then
-                    c.holder, c.phase, c.via = to, S.phase.n, "trade"
+                    step(c, { k = "trade", t = ev.t, from = from, p = to })
+                    c.holder, c.phase, c.via, c.held, c.de = to, S.phase.n, "trade", nil, nil
+                    deSettle(S, c, ev.t) -- REQ-LOOT-54: traded to the disenchanter
                     moved[#moved + 1] = item
                 end
             end

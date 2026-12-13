@@ -94,6 +94,7 @@ G.IsInGuild = function() return true end
 G.GetGuildInfo = function() return "TBD" end
 G.GetNumGroupMembers = function() return 0 end
 G.IsInRaid = function() return false end
+G.IsModifiedClick = function() return false end
 G.IsInGroup = function() return false end
 G.InCombatLockdown = function() return false end
 -- the guild roster: me (mage) and an offline druid alt (REQ-UI-19: class from the 11th return)
@@ -139,6 +140,7 @@ G.LOOT_ITEM = "%s bekommt Beute: %s."
 G.LOOT_ITEM_MULTIPLE = "%s bekommt Beute: %sx%d."
 G.LOOT_ITEM_SELF = "Ihr erhaltet Beute: %s."
 G.LOOT_ITEM_SELF_MULTIPLE = "Ihr erhaltet Beute: %sx%d."
+G.LOOT_ROLL_ALL_PASSED = "Alle haben bei %s gepasst."
 G.LOOT_ROLL_WON = "%s gewinnt: %s"
 G.RANDOM_ROLL_RESULT = "%s würfelt. Ergebnis: %d (%d-%d)"
 G.ERR_TRADE_COMPLETE = "Handel abgeschlossen."
@@ -478,7 +480,22 @@ ns.UI.Show("raid")
 local mf = ns.UI.pages.raid.frame
 click(mf.mode)
 assert(mf.mode.text.text:find(ns.L.MODE_COLLECT, 1, true), "mode toggled: " .. mf.mode.text.text)
-click(mf.setMode)
+-- REQ-UI-23, REQ-LOOT-56: the game's loot method, and the leader makes themselves master looter
+do
+    local setTo
+    local oldInGroup, oldLeader, oldSet = G.IsInGroup, G.UnitIsGroupLeader, G.C_PartyInfo.SetLootMethod
+    G.IsInGroup = function() return true end
+    G.UnitIsGroupLeader = function() return true end
+    G.C_PartyInfo.SetLootMethod = function(method, name) setTo = method .. ":" .. name end
+    ns.UI.Refresh()
+    assert(mf.lootGame.text:find(ns.L.LOOT_METHOD_group, 1, true), "game loot method shown: " .. mf.lootGame.text)
+    assert(mf.makeML.shown, "leader gets Make me master looter")
+    click(mf.makeML)
+    assert(setTo == "2:" .. ns.Env.Me(), "master loot set for me: " .. tostring(setTo))
+    G.IsInGroup, G.UnitIsGroupLeader, G.C_PartyInfo.SetLootMethod = oldInGroup, oldLeader, oldSet
+    ns.UI.Refresh()
+    assert(not mf.makeML.shown, "only for the group leader")
+end
 assert(ns.Store.State().raids[LS.activeRaid].mode == "collect", "RAID_MODE applied")
 rollLinks[6] = "|cffa335ee|Hitem:19021::::|h[Ring]|h|r"
 fire("START_LOOT_ROLL", 6, 60000)
@@ -580,7 +597,16 @@ assert(rf.selected == rid, "newest raid selected")
 assert(rf.list.rows[1].info.text == ns.L.RAID_COUNTS:format(0, 1), "raid row: " .. tostring(rf.list.rows[1].info.text))
 local lootRow = rf.loot[1]
 assert(lootRow.line1.text:find("Design Paws", 1, true), "receiver shown")
-assert(lootRow.line2.text:find("Bert Beta", 1, true), "wanted by shown: " .. lootRow.line2.text)
+-- REQ-UI-12: the row shows only the time; how it got there and the BiS names show on hover
+local function rowTip(row)
+    row.scripts.OnEnter(row)
+    return table.concat(tip, "\n")
+end
+assert(lootRow.line2.text == ns.UI.Time(ns.Query.RaidLoot(ns.Store.State(), rid)[1].t), "only the time: " .. lootRow.line2.text)
+assert(rowTip(lootRow):find(ns.L.HOW_IT_GOT_THERE, 1, true) and rowTip(lootRow):find("Bert Beta", 1, true),
+    "wanted by on hover: " .. rowTip(lootRow))
+lootRow.icon.scripts.OnEnter(lootRow.icon)
+assert(table.concat(tip, "\n"):find(ns.L.HOW_IT_GOT_THERE, 1, true), "icon hover adds the details")
 -- REQ-UI-12: one row per roll-off, collapsed; a click opens the rolls in a grid with the winner marked
 local rollRow = rf.rollRows[1]
 assert(rollRow and rollRow.shown and rollRow.line1.text:find("Design Paws", 1, true), "roll-off row")
@@ -593,17 +619,18 @@ rf.openRoll = "other"; ns.UI.Show("raids")
 assert(not rollRow.cells[1].shown, "opening another closes this one")
 click(rollRow); click(rollRow)
 assert(rf.openRoll == nil and not rollRow.cells[1].shown, "second click closes")
--- REQ-UI-12: a traded item names its holder first in the details, and the row grows to fit
+-- REQ-UI-12: a traded item shows its holder in the large line and the trade in the history
 local lootItemId = lootRow.icon.item
 ns.Store.Author("TRADE", { p1 = "Bert Beta", p2 = "Design Paws", i1 = {}, i2 = { lootItemId } })
 ns.UI.Show("raids")
-local holderText = ns.L.NOW_WITH:format(ns.UI.Name("Bert Beta"))
-assert(lootRow.line2.text:find(holderText, 1, true), "holder shown: " .. lootRow.line2.text)
-assert(lootRow.line2.text:find(holderText, 1, true) < lootRow.line2.text:find(ns.L.WANTED_BY:format(""), 1, true),
-    "holder before the BiS names")
+assert(lootRow.line1.text:find("Bert Beta", 1, true), "holder in the large line: " .. lootRow.line1.text)
+local looted = rowTip(lootRow):find(ns.L.H_LOOT:format(ns.UI.Name("Design Paws")), 1, true)
+local traded = rowTip(lootRow):find(ns.L.H_TRADE:match("%%s(.-)%%s"), 1, true)
+assert(looted and traded and looted < traded, "history in order: " .. rowTip(lootRow))
+assert(traded < rowTip(lootRow):find(ns.L.WANTED_BY:format(""), 1, true), "history before the BiS names")
 ns.Store.Author("TRADE", { p1 = "Bert Beta", p2 = "Design Paws", i1 = { lootItemId }, i2 = {} })
 ns.UI.Show("raids")
-assert(not lootRow.line2.text:find(holderText, 1, true), "traded back")
+assert(lootRow.line1.text:find("Design Paws", 1, true) and not lootRow.line1.text:find("Bert Beta", 1, true), "traded back")
 -- add an attendee, then remove them again
 rf.attName:SetText("Bert Beta"); click(rf.attAdd)
 ns.UI.Show("raids")
@@ -620,7 +647,7 @@ G.TBDLootConfirm.edit:SetText("Bert Beta"); click(G.TBDLootConfirm.yes)
 assert(ns.Query.ReceivedCount(ns.Store.State(), "Bert Beta") == 1, "receiver changed")
 assert(ns.Query.ReceivedCount(ns.Store.State(), "Design Paws") == 0, "old receiver lost it")
 ns.UI.Show("raids")
-assert(lootRow.line2.text:find(ns.L.FIXED_BY:format(ns.UI.Name("Design Paws")), 1, true), "corrected mark")
+assert(rowTip(lootRow):find(ns.L.H_FIX:format(ns.UI.Name("Bert Beta"), ns.UI.Name("Design Paws")), 1, true), "corrected step")
 -- nobody
 click(lootRow.fix); G.TBDLootConfirm.edit:SetText(""); click(G.TBDLootConfirm.yes)
 assert(ns.Query.ReceivedCount(ns.Store.State(), "Bert Beta") == 0, "nobody received it")
@@ -629,8 +656,8 @@ rf.lootItem:SetText("12345"); rf.lootPlayer:SetText("Bert Beta"); click(rf.lootA
 ns.UI.Show("raids")
 assert(#ns.Query.RaidLoot(ns.Store.State(), rid) == 2 and rf.loot[2]:IsShown() ~= false, "missed item added")
 local addedRow = rf.loot[1].icon.item == 12345 and rf.loot[1] or rf.loot[2]
-assert(addedRow.icon.item == 12345 and addedRow.line2.text:find(ns.L.WANTED_BY_NOBODY, 1, true), "no-list item marked")
-assert(addedRow.line2.text:find(ns.L.ADDED_BY:format(ns.UI.Name("Design Paws")), 1, true), "added-by mark")
+assert(addedRow.icon.item == 12345 and rowTip(addedRow):find(ns.L.WANTED_BY_NOBODY, 1, true), "no-list item marked")
+assert(rowTip(addedRow):find(ns.L.H_ADDED:format(ns.UI.Name("Bert Beta"), ns.UI.Name("Design Paws")), 1, true), "added step")
 -- outside test mode an unlisted blue stays hidden (REQ-UI-12: epic or better)
 itemQuality[12346] = 3
 rf.lootItem:SetText("12346"); rf.lootPlayer:SetText("Bert Beta"); click(rf.lootAdd)
@@ -751,6 +778,168 @@ G.SlashCmdList.TBDLOOT("test loot 30003 30004")
 assert(G.TBDLootLootPanel.shown and G.TBDLootLootPanel.rows[2].shown, "pretend loot window in the panel")
 G.SlashCmdList.TBDLOOT("test loot")
 assert(not G.TBDLootLootPanel.shown, "closed")
+-- master loot "hold, roll later" in the test raid: unclear items go to me, held, rolled out later (REQ-LOOT-22..27)
+do
+    ns.UI.Show("raid")
+    click(mf.ml)
+    assert(mf.ml.text.text:find(ns.L.ML_LATER, 1, true), "ml toggled: " .. mf.ml.text.text)
+    LS = ns.Store.State()
+    assert(LS.raids[LS.activeRaid].ml == "later", "RAID_MODE carries ml")
+    local given = {}
+    G.GiveMasterLoot = function(slot, ci) given[#given + 1] = slot .. ":" .. ci end
+    G.GetMasterLootCandidate = function(_, ci) return ci == 1 and ns.Env.Me() or nil end
+    G.C_PartyInfo.GetLootMethod = function() return 2 end
+    local oldSlotLink = G.GetLootSlotLink
+    G.GetLootSlotLink = function(slot) return ns.Loot.slots[slot] and ns.Loot.slots[slot].link end
+    local heldLink = "|cffa335ee|Hitem:30011::::|h[Held]|h|r"
+    ns.Loot.slots[1] = { slot = 1, link = heldLink, item = 30011 } -- on no list: held by me
+    ns.Env.Fire("TBD_LOOT")
+    local panel = G.TBDLootLootPanel
+    assert(panel.rows[1].status.text:find(ns.L.PANEL_HOLD, 1, true), "target in the status: " .. panel.rows[1].status.text)
+    assert(panel.distribute.shown, "Distribute all under later")
+    click(panel.distribute)
+    local gaveHeld = false
+    for _, g in ipairs(given) do if g == "1:1" then gaveHeld = true end end
+    assert(gaveHeld, "Distribute all gave the free item to me: " .. table.concat(given, ","))
+    fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: " .. heldLink .. ".")
+    LS = ns.Store.State()
+    local held = Q.Held(LS, ns.Env.Me())
+    assert(#held == 1 and held[1].item == 30011, "LOOT_ASSIGN with hold: copy held")
+    G.GiveMasterLoot, G.GetMasterLootCandidate, G.GetLootSlotLink = nil, nil, oldSlotLink
+    G.C_PartyInfo.GetLootMethod = function() return 3 end
+    wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
+    -- the Loot tab lists it for the roll-off; "Keep" ends the hold
+    ns.UI.Show("loot")
+    assert(lt.slots[1].shown and lt.slots[1].copy == held[1].key and lt.slotsLabel.text == ns.L.HELD_ITEMS, "held strip")
+    click(lt.slots[1])
+    ns.UI.Refresh()
+    assert(lt.keep.shown and lt.info.text:find(ns.L.HELD_INFO, 1, true), "Keep and hint for a held item")
+    ns.UI.Show("raids")
+    -- closing with a held item asks first (REQ-LOOT-27)
+    ns.Raid.Close()
+    assert(G.TBDLootConfirm.shown and ns.Store.State().activeRaid, "close asks first")
+    click(G.TBDLootConfirm.no)
+    ns.UI.Show("loot")
+    click(lt.keep)
+    click(G.TBDLootConfirm.yes)
+    assert(#Q.Held(ns.Store.State(), ns.Env.Me()) == 0, "kept: hold ended")
+    ns.UI.Refresh()
+    assert(not lt.keep.shown, "Keep gone")
+    -- an item I already hold joins the roll-off list from the Raids tab (REQ-ITEM-20)
+    ns.UI.Show("raids")
+    local holdRow
+    for _, row in ipairs(ns.UI.pages.raids.frame.loot) do
+        if row:IsShown() ~= false and row.icon.item == 30011 then holdRow = row end
+    end
+    assert(holdRow and holdRow.hold.shown, "Hold offered on my own item")
+    click(holdRow.hold); click(G.TBDLootConfirm.yes)
+    assert(#Q.Held(ns.Store.State(), ns.Env.Me()) == 1, "LOOT_HOLD: held again")
+    ns.UI.Show("raids")
+    assert(not holdRow.hold.shown and rowTip(holdRow):find(ns.L.H_HOLD:match("%%s(.*)$"), 1, true),
+        "held mark in the Raids tab: " .. rowTip(holdRow))
+    ns.UI.Show("log")
+    -- trade to the winner (REQ-LOOT-40..42): a roll-off for the held item, won by Bert
+    local TS2 = ns.Store.State()
+    assert(ns.Store.Author("ROLL_RESULT", { raid = TS2.activeRaid, item = 30011, kind = "free",
+        rolls = { { p = "Bert Beta", r = 88 } }, winner = "Bert Beta" }))
+    assert(#Q.OwedTo(ns.Store.State(), ns.Env.Me(), "Bert Beta") == 1, "owed to Bert")
+    local realGroup, realUnit = ns.Env.GroupMembers, ns.Env.UnitCanonical
+    ns.Env.GroupMembers = function()
+        return { { unit = "party1", name = "Bert Beta", guild = "TBD" }, { unit = "player", name = ns.Env.Me(), guild = "TBD" } }
+    end
+    local initiated, tradeSlots, cursor, locked = nil, {}, nil, false
+    G.InitiateTrade = function(unit) initiated = unit end
+    G.C_Container = {
+        GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end,
+        GetContainerItemInfo = function(bag, slot)
+            if bag == 0 and slot == 2 then return { itemID = 30011, isLocked = locked } end
+        end,
+        PickupContainerItem = function(bag, slot) cursor = bag .. ":" .. slot end,
+    }
+    G.GetCursorInfo = function() return cursor and "item" or nil end
+    G.ClearCursor = function() cursor = nil end
+    G.ClickTradeButton = function(i) tradeSlots[i] = "|cffa335ee|Hitem:30011::::|h[Held]|h|r"; cursor = nil; locked = true end
+    G.GetTradePlayerItemLink = function(i) return tradeSlots[i] end
+    ns.UI.Show("loot")
+    click(lt.slots[1]); ns.UI.Refresh()
+    assert(lt.trade.shown and lt.trade.text.text:find("Bert Beta", 1, true), "Trade to Bert: " .. tostring(lt.trade.text.text))
+    click(lt.trade)
+    assert(initiated == "party1", "trade opened with the group unit")
+    ns.Env.UnitCanonical = function(unit) if unit == "NPC" then return "Bert Beta" end return realUnit(unit) end
+    fire("TRADE_SHOW")
+    assert(tradeSlots[1] and not tradeSlots[2] and cursor == nil, "the owed item went into trade slot 1")
+    assert(printed[#printed]:find("Bert Beta", 1, true), "chat names what was added: " .. printed[#printed])
+    fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    fire("UI_INFO_MESSAGE", 0, G.ERR_TRADE_COMPLETE)
+    fire("TRADE_CLOSED")
+    TS2 = ns.Store.State()
+    assert(#Q.Held(TS2, ns.Env.Me()) == 0 and #Q.Owed(TS2, ns.Env.Me()) == 0, "traded: no longer held or owed")
+    ns.UI.Refresh()
+    assert(not lt.trade.shown, "Trade button gone after the trade")
+    ns.Env.GroupMembers, ns.Env.UnitCanonical = realGroup, realUnit
+    G.InitiateTrade, G.C_Container, G.GetCursorInfo, G.ClearCursor, G.ClickTradeButton, G.GetTradePlayerItemLink =
+        nil, nil, nil, nil, nil, nil
+    -- disenchanter (REQ-LOOT-50..55): set in the Manage tab, nobody rolls, "DE" in the panel, everyone passed
+    ns.UI.Show("raid")
+    mf.de:SetText("Bert Beta")
+    ns.UI.Refresh()
+    assert(mf.de.text == "Bert Beta", "a refresh keeps the typed name")
+    click(mf.setDE)
+    TS2 = ns.Store.State()
+    assert(TS2.raids[TS2.activeRaid].de == "Bert Beta", "its own Set records the disenchanter")
+    assert(TS2.raids[TS2.activeRaid].ml == "later", "mode and handling unchanged")
+    ns.UI.Refresh()
+    assert(mf.de.text == "Bert Beta", "the name stays")
+    assert(mf.deInfo.text:find("Bert Beta", 1, true), "disenchanter shown: " .. mf.deInfo.text)
+    assert(ns.RollOff.Start(30012, "free", {}))
+    ns.RollOff.Finish()
+    TS2 = ns.Store.State()
+    assert(Q.OpenDisenchant(TS2, TS2.activeRaid, 30012), "nobody rolled: DISENCHANT for the disenchanter")
+    assert(printed[#printed]:find("Bert Beta", 1, true), "raid chat names the disenchanter: " .. printed[#printed])
+    local given = {}
+    G.GiveMasterLoot = function(slot, ci) given[#given + 1] = slot .. ":" .. ci end
+    G.GetMasterLootCandidate = function(_, ci) return ({ ns.Env.Me(), "Bert Beta" })[ci] end
+    G.C_PartyInfo.GetLootMethod = function() return 2 end
+    local oldSlotLink = G.GetLootSlotLink
+    G.GetLootSlotLink = function(slot) return ns.Loot.slots[slot] and ns.Loot.slots[slot].link end
+    local deLink = "|cffa335ee|Hitem:30012::::|h[Shard]|h|r"
+    ns.Loot.slots[1] = { slot = 1, link = deLink, item = 30012 }
+    ns.Env.Fire("TBD_LOOT")
+    local deRow = G.TBDLootLootPanel.rows[1]
+    assert(deRow.de.shown and deRow.de.style == "primary", "DE highlighted after nobody rolled")
+    assert(deRow.status.text:find("Bert Beta", 1, true), "status names the disenchanter: " .. deRow.status.text)
+    -- "Me" (REQ-LOOT-29): an item on no list goes to me, held for a later roll-off
+    local meLink = "|cffa335ee|Hitem:30014::::|h[Mine]|h|r"
+    ns.Loot.slots[2] = { slot = 2, link = meLink, item = 30014 }
+    ns.Env.Fire("TBD_LOOT")
+    local meRow = G.TBDLootLootPanel.rows[2]
+    assert(meRow.me.shown and meRow.me.enabled and meRow.meHold, "Me button, held")
+    click(meRow.me)
+    assert(given[#given] == "2:1", "Me gives it to me: " .. tostring(given[#given]))
+    fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: " .. meLink .. ".")
+    TS2 = ns.Store.State()
+    local meKey = ns.Replay.CopyKey(TS2.activeRaid, 30014, ns.Env.Me(), 1)
+    assert(TS2.copies[meKey] and TS2.copies[meKey].held, "LOOT_ASSIGN with hold from Me")
+    assert(ns.Store.Author("LOOT_FIX", { key = meKey, player = ns.Env.Me() })) -- keep it, so the raid closes plainly
+    ns.Loot.slots[2] = nil
+    ns.Env.Fire("TBD_LOOT")
+    click(deRow.de); click(G.TBDLootConfirm.yes)
+    assert(given[#given] == "1:2", "given to the disenchanter: " .. tostring(given[#given]))
+    fire("CHAT_MSG_LOOT", "Bert Beta bekommt Beute: " .. deLink .. ".")
+    TS2 = ns.Store.State()
+    local deCopy = TS2.copies[ns.Replay.CopyKey(TS2.activeRaid, 30012, "Bert Beta", 1)]
+    assert(deCopy and deCopy.de and not Q.OpenDisenchant(TS2, TS2.activeRaid, 30012), "disenchanted copy, decision settled")
+    G.GiveMasterLoot, G.GetMasterLootCandidate, G.GetLootSlotLink = nil, nil, oldSlotLink
+    G.C_PartyInfo.GetLootMethod = function() return 3 end
+    wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
+    ns.UI.Show("raids")
+    ns.UI.Show("log")
+    fire("CHAT_MSG_LOOT", "Alle haben bei |cffa335ee|Hitem:30013::::|h[Dust]|h|r gepasst.")
+    TS2 = ns.Store.State()
+    assert(Q.OpenDisenchant(TS2, TS2.activeRaid, 30013), "everyone passed: DISENCHANT by the loot officer")
+    G.TBDLootDB.ui.mlMode = "spot"
+    G.TBDLootDB.ui.deName = nil
+end
 ns.Raid.Close()
 G.SlashCmdList.TBDLOOT("test reset")
 assert(ns.Store.Log():Count() == 0, "test log emptied")

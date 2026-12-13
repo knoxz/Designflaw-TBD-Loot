@@ -31,6 +31,11 @@ local function describe(ev)
         local item = tonumber(d.key:match("|(%d+)|"))
         return (item and W.ItemLink(item) or d.key) .. " -> " .. (d.player and UI.Name(d.player) or L.NOBODY)
     end
+    if k == "DISENCHANT" then return W.ItemLink(d.item) .. " -> " .. UI.Name(d.player) end
+    if k == "LOOT_HOLD" and type(d.key) == "string" then
+        local item = tonumber(d.key:match("|(%d+)|"))
+        return item and W.ItemLink(item) or d.key
+    end
     if k == "ROSTER_CREATE" then return tostring(d.guild) end
     if k == "RAID_DELETE" or k == "RAID_RESTORE" then
         local raid = Store.State().raids[d.raid]

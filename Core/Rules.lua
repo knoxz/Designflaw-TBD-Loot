@@ -32,10 +32,11 @@ Rules.KINDS = {
     MEMBER_ADD = true, MEMBER_REMOVE = true, RAID_DELETE = true, RAID_RESTORE = true,
     RAID_START = true, RAID_CLOSE = true, ATTEND = true, BENCH = true, UNBENCH = true,
     LOOT_RECEIVE = true, LOOT_ASSIGN = true, TRADE = true, PHASE_START = true,
-    RAID_MODE = true, ROLL_RESULT = true, WRONG_NEED = true,
+    RAID_MODE = true, ROLL_RESULT = true, WRONG_NEED = true, LOOT_HOLD = true, DISENCHANT = true,
 }
 
 Rules.LOOT_MODES = { gate = true, collect = true } -- REQ-LOOT-03
+Rules.ML_MODES = { spot = true, later = true }    -- REQ-LOOT-22
 
 -- REQ-TEST-01, -02: test mode keeps its own log under another key, with settings for 2-3 players.
 function Rules.TestKey(guild) return guild .. " [Test]" end

@@ -94,7 +94,7 @@ local function fixReceiver(c)
         end
         local p = resolve(text)
         if p then Store.Author("LOOT_FIX", { key = c.key, player = p }) end
-    end, c.receiver or "", receivers)
+    end, c.holder or "", receivers)
 end
 
 local function build(f)
@@ -327,6 +327,78 @@ local function newCell(c)
     return cell
 end
 
+-- REQ-ITEM-22, REQ-UI-12: how the copy got to its holder, in time order, with the raid's roll-offs for the item
+local ROLL_BEFORE = 600 -- a roll-off on the spot comes a few minutes before the item is handed out
+local function stepText(e)
+    local n = UI.Name
+    if e.k == "drop" then
+        if e.how == "master" then return e.by and L.H_MASTER:format(n(e.p), n(e.by)) or L.H_MASTER_SHORT:format(n(e.p)) end
+        if e.how == "roll" then return L.H_ROLL:format(n(e.p)) end
+        if e.how == "manual" then return L.H_ADDED:format(n(e.p), n(e.by or "?")) end
+        return L.H_LOOT:format(n(e.p))
+    elseif e.k == "hold" then
+        return Theme.Color("warn", L.H_HOLD:format(n(e.p)))
+    elseif e.k == "trade" then
+        return Theme.Color("accent", L.H_TRADE:format(n(e.from or "?"), n(e.p)))
+    elseif e.k == "fix" then
+        return e.p and L.H_FIX:format(n(e.p), n(e.by)) or L.H_FIX_NOBODY:format(n(e.by))
+    elseif e.k == "de" then
+        return Theme.Color("warn", L.H_DE:format(n(e.p)))
+    end
+    return ""
+end
+
+-- The steps as text lines, in time order.
+local function historyLines(raid, c)
+    local list = {}
+    for i, e in ipairs(c.history or {}) do list[#list + 1] = { t = e.t or 0, n = i, text = stepText(e) } end
+    for i, r in ipairs(raid and raid.rolls or {}) do
+        if r.item == c.item and (r.t or 0) >= (c.t or 0) - ROLL_BEFORE then
+            local top = r.rolls and r.rolls[1]
+            local text = r.winner and L.H_ROLLOFF:format(UI.Name(r.winner), top and top.r or 0) or L.H_ROLLOFF_TIE
+            list[#list + 1] = { t = r.t or 0, n = 1000 + i, text = text }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.t ~= b.t then return a.t < b.t end
+        return a.n < b.n
+    end)
+    local out = {}
+    for _, x in ipairs(list) do out[#out + 1] = x.text end
+    return out
+end
+
+local function wantedText(c)
+    if #(c.wanted or {}) == 0 then return Theme.Color("warn", L.WANTED_BY_NOBODY) end
+    local names = {}
+    for i, p in ipairs(c.wanted) do
+        names[i] = UI.Name(p) .. (p == c.holder and not c.de and Theme.Color("good", " (" .. L.HAS_IT .. ")") or "")
+    end
+    return L.WANTED_BY:format(table.concat(names, ", "))
+end
+
+-- REQ-UI-12: how it got there, on hover. Appends to the tooltip that is open.
+local function addDetails(c)
+    if not c then return end
+    local S = Store.State()
+    local raid = c.raid and S.raids[c.raid]
+    local tc = Theme.C.text
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(L.HOW_IT_GOT_THERE, 1, 0.82, 0)
+    for _, line in ipairs(historyLines(raid, c)) do GameTooltip:AddLine(line, tc[1], tc[2], tc[3], true) end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(wantedText(c), tc[1], tc[2], tc[3], true)
+end
+
+local function rowTooltip(row)
+    local c = row.copy
+    if not c then return end
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    GameTooltip:SetText(W.ItemLink(c.item), 1, 1, 1)
+    addDetails(c)
+    GameTooltip:Show()
+end
+
 local function newLootRow(c)
     local row = CreateFrame("Frame", nil, c)
     row:SetHeight(LOOT_H - 4)
@@ -338,42 +410,49 @@ local function newLootRow(c)
     row.line1:SetPoint("RIGHT", -84, 0)
     row.line1:SetWordWrap(false)
     -- details wrap instead of being cut off (REQ-UI-12); the width is set in refresh
-    row.line2 = W.Text(row, 10, "dim")
+    row.line2 = W.Text(row, 10, "dim") -- only the time; the details show on hover (REQ-UI-12)
     row.line2:SetPoint("TOPLEFT", row.line1, "BOTTOMLEFT", 0, -4)
-    row.line2:SetWordWrap(true)
-    row.line2:SetJustifyV("TOP")
+    row.line2:SetWordWrap(false)
     W.ItemHover(row) -- REQ-UI-20
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", rowTooltip)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row:HookScript("OnHyperlinkEnter", function(self) -- the item name: item tooltip, details under it
+        if self.copy and GameTooltip:IsShown() then
+            addDetails(self.copy)
+            GameTooltip:Show()
+        end
+    end)
+    row.icon.row = row
+    row.icon:HookScript("OnEnter", function(self)
+        local r = self.row
+        if r and r.copy and self.item then
+            addDetails(r.copy)
+            GameTooltip:Show()
+        end
+    end)
     row.fix = W.Button(row, L.CHANGE, 72, function(self) fixReceiver(self.copy) end)
     row.fix:SetHeight(22)
     row.fix:SetPoint("TOPRIGHT", -4, -8)
-    return row
-end
-
-local function lootInfo(S, c)
-    local parts = { UI.Time(c.t) }
-    -- traded on: name the current holder first, so it is never the part that gets lost (REQ-UI-12)
-    if c.holder and c.holder ~= c.receiver then
-        parts[#parts + 1] = Theme.Color("accent", L.NOW_WITH:format(UI.Name(c.holder)))
-    end
-    if #(c.wanted or {}) > 0 then
-        local names = {}
-        for i, p in ipairs(c.wanted) do
-            names[i] = UI.Name(p) .. (p == c.receiver and Theme.Color("good", " (" .. L.RECEIVED .. ")") or "")
+    -- REQ-ITEM-20: an item I hold joins the roll-off list ("hold, roll later")
+    row.hold = W.Button(row, L.HOLD, 72, function(self)
+        local key = self.copy and self.copy.key
+        if key then
+            UI.Confirm(L.CONFIRM_HOLD:format(W.ItemLink(self.copy.item)), function()
+                Store.Author("LOOT_HOLD", { key = key })
+            end)
         end
-        parts[#parts + 1] = L.WANTED_BY:format(table.concat(names, ", "))
-    else
-        parts[#parts + 1] = Theme.Color("warn", L.WANTED_BY_NOBODY)
-    end
-    if c.fixedBy then
-        parts[#parts + 1] = L.FIXED_BY:format(UI.Name(c.fixedBy))
-    elseif c.addedBy then
-        parts[#parts + 1] = L.ADDED_BY:format(UI.Name(c.addedBy))
-    elseif c.assignedBy then
-        parts[#parts + 1] = L.ASSIGNED_BY:format(UI.Name(c.assignedBy))
-    elseif c.via == "roll" then
-        parts[#parts + 1] = L.VIA_ROLL
-    end
-    return table.concat(parts, "  ·  ")
+    end, "primary")
+    row.hold:SetHeight(22)
+    row.hold:SetPoint("TOPRIGHT", row.fix, "BOTTOMRIGHT", 0, -4)
+    row.hold:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.HOLD, 1, 1, 1)
+        GameTooltip:AddLine(L.HOLD_TIP, 0.8, 0.8, 0.9, true)
+        GameTooltip:Show()
+    end)
+    row.hold:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    return row
 end
 
 local function refresh(f)
@@ -497,13 +576,22 @@ local function refresh(f)
         row:Show()
         row.stripe:SetAlpha(i % 2 == 0 and 0.35 or 0.15)
         row.icon:SetItem(copy.item)
-        local who = copy.receiver and UI.PlayerText(S, copy.receiver) or Theme.Color("bad", L.NOBODY)
+        -- REQ-UI-12: who has it now; held or disenchanted marked
+        local who = copy.holder and UI.PlayerText(S, copy.holder) or Theme.Color("bad", L.NOBODY)
+        if copy.de then
+            who = who .. Theme.Color("dim", "  (" .. L.DISENCHANTED .. ")")
+        elseif copy.held then
+            who = who .. Theme.Color("warn", "  (" .. L.HELD_SHORT .. ")")
+        end
         row.line1:SetText(W.ItemLink(copy.item) .. "  »  " .. who)
-        row.line2:SetWidth(width - ICON_X - 84)
-        row.line2:SetText(lootInfo(S, copy))
+        row.copy = copy
+        row.line2:SetText(UI.Time(copy.t))
         row.fix.copy = copy
         row.fix:SetShown(staff)
-        local h = math.max(LOOT_H - 4, math.ceil(4 + 14 + 4 + textHeight(row.line2, 12) + 6))
+        local canHold = staff and copy.holder == Env.Me() and not copy.held and not copy.de and not raid.deleted
+        row.hold.copy = copy
+        row.hold:SetShown(canHold)
+        local h = canHold and 62 or (LOOT_H - 4)
         row:SetHeight(h)
         y = y + h + 4
     end

@@ -49,6 +49,14 @@ function LR.NeedsRollOff(decision)
     return decision.kind == "free" or #decision.allowed > 1
 end
 
+-- REQ-LOOT-23: under master-loot handling "later", who gets the item and whether I hold it for a roll-off.
+-- Returns target, held; nil under "spot" (the panel works as REQ-LOOT-20).
+function LR.MLTarget(decision, ml, me)
+    if ml ~= "later" or not decision then return nil end
+    if decision.kind == "prio" and #decision.allowed == 1 then return decision.allowed[1], false end
+    return me, true
+end
+
 ------------------------------------------------------------------------
 -- Roll-offs (REQ-LOOT-12, -13, -14)
 ------------------------------------------------------------------------

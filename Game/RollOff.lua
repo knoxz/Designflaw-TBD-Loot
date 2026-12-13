@@ -59,7 +59,14 @@ function RollOff.Finish(cancel)
     local res = LR.Result(ro)
     ro.result = res
     if not cancel then
-        if #res.winners == 0 then
+        local S0 = Store.State()
+        local raid0 = S0.activeRaid and S0.raids[S0.activeRaid]
+        if #res.winners == 0 and ro.kind == "free" and raid0 and raid0.de then -- REQ-LOOT-52: nobody wants it
+            Env.SayGroup(L.DE_NOBODY:format(link(ro.item), raid0.de))
+            if not Q.OpenDisenchant(S0, raid0.id, ro.item) then
+                Store.Author("DISENCHANT", { raid = raid0.id, item = ro.item, player = raid0.de })
+            end
+        elseif #res.winners == 0 then
             Env.SayGroup(L.RO_NOBODY:format(link(ro.item)))
         elseif res.tie then
             Env.SayGroup(L.RO_TIE:format(link(ro.item), names(res.winners), res.rolls[1].r))
@@ -68,7 +75,12 @@ function RollOff.Finish(cancel)
         end
         local S = Store.State()
         local data = S.activeRaid and LR.ResultEvent(ro, S.activeRaid)
-        if data then Store.Author("ROLL_RESULT", data) end
+        if data then
+            Store.Author("ROLL_RESULT", data)
+            if data.winner and #Q.OwedTo(Store.State(), Env.Me(), data.winner) > 0 then -- REQ-LOOT-41
+                Env.Print(L.TRADE_HINT:format(link(ro.item), data.winner))
+            end
+        end
     end
     ro.cancelled = cancel or nil
     RollOff.last = ro

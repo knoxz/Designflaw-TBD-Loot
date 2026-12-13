@@ -133,3 +133,107 @@ T.add("REQ-ITEM-13", "new phase: counts reset, lists empty, not during a raid", 
     T.eq(Q.ReceivedCount(s, A), 0)
     T.eq(s.phase.n, 1)
 end)
+
+-- Roster with the officer as a member, item 5 on the given lists, then a running raid.
+local function heldWorld(listers)
+    local w = T.World()
+    T.Roster(w)
+    w:ev(T.OFFICER, "MEMBER_ADD", { players = { T.OFFICER } })
+    for _, p in ipairs(listers) do w:ev(p, "BIS_ADD", { item = 5 }) end
+    local r = w:ev(T.OFFICER, "RAID_START", { ml = "later" })
+    return w, Id(r.a, r.n)
+end
+
+T.add("REQ-ITEM-19 REQ-ITEM-10", "a held copy counts as received for nobody; its holder stays a candidate", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ A, B, O })
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 5, player = O, seq = 1, hold = true })
+    w:ev(A, "LOOT_RECEIVE", { raid = rid, item = 5, player = O, seq = 1 }) -- another client's report merges
+    local S = w:state()
+    local c = S.copies[ns.Replay.CopyKey(rid, 5, O, 1)]
+    T.ok(c.held and c.holder == O, "held by the master looter")
+    T.ok(not Q.Received(S, O, 5))
+    T.eq(Q.ReceivedCount(S, O), 0)
+    local cands = ns.Prio.ForItem(S, 5, { A, B, O }, w.t).candidates
+    T.eq(#cands, 3, "the master looter is still a candidate")
+end)
+
+T.add("REQ-ITEM-19 REQ-ITEM-08", "a trade ends the hold; held copies are traded first", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ A })
+    w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 5, player = O, seq = 1 })                  -- O's own
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 5, player = O, seq = 2, hold = true })      -- held
+    w:ev(O, "TRADE", { p1 = A, p2 = O, i1 = {}, i2 = { 5 } })
+    local S = w:state()
+    local held = S.copies[ns.Replay.CopyKey(rid, 5, O, 2)]
+    local own = S.copies[ns.Replay.CopyKey(rid, 5, O, 1)]
+    T.eq(held.holder, A, "the held copy moved")
+    T.ok(not held.held, "hold ended")
+    T.eq(own.holder, O, "O's own copy stays")
+    T.ok(Q.Received(S, A, 5))
+    T.eq(Q.ReceivedCount(S, A), 1)
+end)
+
+T.add("REQ-ITEM-19 REQ-ITEM-17", "LOOT_FIX ends the hold (keep); a late hold after a trade changes nothing", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ O })
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 5, player = O, seq = 1, hold = true })
+    local key = ns.Replay.CopyKey(rid, 5, O, 1)
+    T.ok(w:okay(w:ev(O, "LOOT_FIX", { key = key, player = O })))
+    local S = w:state()
+    T.ok(not S.copies[key].held, "kept: no longer held")
+    T.ok(Q.Received(S, O, 5))
+    -- a hold that sorts after a trade of the same copy is ignored
+    w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 6, player = O, seq = 1 })
+    w:ev(O, "TRADE", { p1 = A, p2 = O, i1 = {}, i2 = { 6 } })
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 6, player = O, seq = 1, hold = true })
+    local c6 = w:state().copies[ns.Replay.CopyKey(rid, 6, O, 1)]
+    T.eq(c6.holder, A)
+    T.ok(not c6.held)
+end)
+
+T.add("REQ-ITEM-20 REQ-LOOT-28", "LOOT_HOLD marks an item I already hold as held", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ O })
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 5, player = O, seq = 1 }) -- given to myself the plain way
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 7, player = A, seq = 1 })
+    local key, other = ns.Replay.CopyKey(rid, 5, O, 1), ns.Replay.CopyKey(rid, 7, A, 1)
+    T.ok(Q.Received(w:state(), O, 5))
+    T.eq(w:verdict(w:ev(A, "LOOT_HOLD", { key = key })).reason, "officer only")
+    T.eq(w:verdict(w:ev(O, "LOOT_HOLD", { key = other })).reason, "own items only")
+    T.eq(w:verdict(w:ev(O, "LOOT_HOLD", { key = "nope" })).reason, "unknown item copy")
+    T.ok(w:okay(w:ev(O, "LOOT_HOLD", { key = key })))
+    T.eq(w:verdict(w:ev(O, "LOOT_HOLD", { key = key })).reason, "already held")
+    local S = w:state()
+    T.ok(S.copies[key].held and not Q.Received(S, O, 5), "held: counts for nobody")
+    T.eq(#Q.Held(S, O), 1)
+    w:ev(O, "TRADE", { p1 = A, p2 = O, i1 = {}, i2 = { 5 } })
+    T.ok(not w:state().copies[key].held, "the trade ends the hold")
+end)
+
+T.add("REQ-ITEM-22", "a copy's history: drop, hold, trade, correction, disenchant", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ A })
+    w:ev(B, "LOOT_RECEIVE", { raid = rid, item = 5, player = O, seq = 1 })               -- reported first ...
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 5, player = O, seq = 1, hold = true })   -- ... then the assignment
+    w:ev(O, "TRADE", { p1 = A, p2 = O, i1 = {}, i2 = { 5 } })
+    local key = ns.Replay.CopyKey(rid, 5, O, 1)
+    w:ev(O, "LOOT_FIX", { key = key, player = B })
+    w:ev(O, "DISENCHANT", { raid = rid, item = 5, player = B })
+    local h = w:state().copies[key].history
+    local kinds = {}
+    for i, e in ipairs(h) do kinds[i] = e.k end
+    T.same(kinds, { "drop", "hold", "trade", "fix", "de" })
+    T.eq(h[1].how, "master")
+    T.eq(h[1].p, O)
+    T.eq(h[1].by, O)
+    T.same({ h[3].from, h[3].p }, { O, A })
+    T.same({ h[4].p, h[4].by }, { B, O })
+    T.eq(h[5].p, B)
+    -- a group-loot roll and a manual add
+    w:ev(A, "LOOT_RECEIVE", { raid = rid, item = 6, player = A, seq = 1, how = "roll" })
+    T.eq(w:state().copies[ns.Replay.CopyKey(rid, 6, A, 1)].history[1].how, "roll")
+    w:ev(O, "LOOT_ADD", { raid = rid, item = 7, player = A })
+    local add = w:state().copies[ns.Replay.CopyKey(rid, 7, A, 1)].history[1]
+    T.same({ add.how, add.by }, { "manual", O })
+end)

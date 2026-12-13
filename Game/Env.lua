@@ -408,6 +408,42 @@ function Env.IsMasterLoot()
     return nil
 end
 
+-- REQ-UI-23: the game's loot method ("master", "group", ...) and, for master loot, the looter's name.
+local METHOD_NAMES = { [0] = "freeforall", [1] = "roundrobin", [2] = "master", [3] = "group", [4] = "needbeforegreed",
+    [5] = "personalloot" }
+function Env.LootMethod()
+    local method, partyID, raidID
+    if C_PartyInfo and C_PartyInfo.GetLootMethod then
+        method, partyID, raidID = C_PartyInfo.GetLootMethod()
+    elseif _G.GetLootMethod then
+        method, partyID, raidID = _G.GetLootMethod()
+    end
+    method, partyID, raidID = Env.Safe(method), Env.Safe(partyID), Env.Safe(raidID)
+    if type(method) == "number" then method = METHOD_NAMES[method] end
+    local looter
+    if method == "master" then
+        if type(raidID) == "number" and raidID > 0 then
+            looter = Env.UnitCanonical("raid" .. raidID)
+        elseif partyID == 0 then
+            looter = Env.Me()
+        elseif type(partyID) == "number" then
+            looter = Env.UnitCanonical("party" .. partyID)
+        end
+    end
+    return method, looter
+end
+
+-- REQ-LOOT-56: make `name` master looter (group leader only). Returns true if a call went through.
+function Env.SetMasterLooter(name)
+    local ok = false
+    if _G.SetLootMethod then ok = pcall(_G.SetLootMethod, "master", name) end
+    if not ok and C_PartyInfo and C_PartyInfo.SetLootMethod then
+        local enum = Enum and Enum.LootMethod and (Enum.LootMethod.Masterlooter or Enum.LootMethod.MasterLooter) or 2
+        ok = pcall(C_PartyInfo.SetLootMethod, enum, name)
+    end
+    return ok
+end
+
 -- Which APIs this client has, written to TBDLootDB.dev.api for Claude to read after /reload.
 Env.PROBE = {
     "GetItemInfo", "C_Item.GetItemInfo", "GetItemIcon", "C_Item.GetItemIconByID", "C_Item.GetItemQualityByID",
@@ -423,6 +459,11 @@ Env.PROBE = {
     "LOOT_ROLL_NEED", "LOOT_ROLL_NEED_SELF", "NUM_GROUP_LOOT_FRAMES", "GroupLootFrame1", "GroupLootContainer",
     "GroupLootContainer_RemoveFrame", "LootFrame", "ElvLootFrame", "SpeedyAutoLoot_LootDisplayAnchor",
     "EllesmereUILootRolls", "MasterLooterFrame", "UnitIsConnected",
+    -- trade to the winner (REQ-LOOT-41, -42)
+    "InitiateTrade", "ClickTradeButton", "C_Container.PickupContainerItem", "PickupContainerItem",
+    "C_Container.GetContainerItemInfo", "C_Container.GetContainerNumSlots", "GetCursorInfo", "ClearCursor", "TradeFrame",
+    "LOOT_ROLL_ALL_PASSED", -- REQ-LOOT-55
+    "C_PartyInfo.SetLootMethod", "SetLootMethod", "UnitIsGroupLeader", -- REQ-LOOT-56
 }
 
 function Env.ProbeAPI()

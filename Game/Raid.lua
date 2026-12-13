@@ -53,6 +53,18 @@ function Raid.LootMode()
     return m == "collect" and "collect" or "gate"
 end
 
+-- REQ-LOOT-22: master-loot handling picked in the Manage tab (default: roll on the spot).
+function Raid.MLMode()
+    local m = Store.DB() and Store.DB().ui.mlMode
+    return m == "later" and "later" or "spot"
+end
+
+-- REQ-LOOT-50: the disenchanter picked in the Manage tab, or nil.
+function Raid.DEName()
+    local p = Store.DB() and Store.DB().ui.deName
+    return type(p) == "string" and p ~= "" and p or nil
+end
+
 function Raid.LootLead()
     local p = Store.DB() and Store.DB().ui.lootLead
     if p and Store.IsStaff(p) then return p end
@@ -101,7 +113,8 @@ function Raid.SetPrompted(on)
 end
 
 function Raid.Start()
-    local ev = Store.Author("RAID_START", { mode = Raid.LootMode(), lead = Raid.LootLead() })
+    local ev = Store.Author("RAID_START", { mode = Raid.LootMode(), lead = Raid.LootLead(), ml = Raid.MLMode(),
+        de = Raid.DEName() })
     if ev then
         ns.Sync.SendSummary() -- REQ-RAID-10
         ns.Sync.Ping()
@@ -113,8 +126,18 @@ end
 function Raid.Close()
     local S = Store.State()
     if not S.activeRaid then return end
-    Store.Author("RAID_CLOSE", { raid = S.activeRaid })
-    ns.Sync.SendSummary() -- REQ-SYNC-11: catch up after the raid
+    local rid = S.activeRaid
+    local function close()
+        if Store.State().activeRaid ~= rid then return end
+        Store.Author("RAID_CLOSE", { raid = rid })
+        ns.Sync.SendSummary() -- REQ-SYNC-11: catch up after the raid
+    end
+    local held = #Q.Held(S, nil, rid) -- REQ-LOOT-27: roll-offs need a running raid
+    if held > 0 then
+        ns.UI.Confirm(L.CONFIRM_CLOSE_HELD:format(held), close)
+    else
+        close()
+    end
 end
 
 -- Report attendance for the running raid (REQ-RAID-05, -06).

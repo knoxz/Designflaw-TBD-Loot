@@ -3,7 +3,7 @@
 local _, ns = ...
 local Theme, W, Env, Store, Q, L, UI, LR = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI, ns.LootRules
 
-local view = { item = nil, slot = nil }
+local view = { item = nil, slot = nil, copy = nil } -- copy: a held copy picked from the strip (REQ-LOOT-26)
 
 local COLS = {
     { key = "COL_PRIO", x = 6 }, { key = "COL_PLAYER", x = 52 }, { key = "COL_ATTENDANCE", x = 230 },
@@ -14,7 +14,7 @@ local COLS = {
 -- Open the tab on an item (from the loot panel, REQ-LOOT-20).
 ns.LootTab = {}
 function ns.LootTab.Show(item, slot)
-    view.item, view.slot = item, slot
+    view.item, view.slot, view.copy = item, slot, nil
     UI.Show("loot")
 end
 
@@ -24,6 +24,33 @@ local function decision()
 end
 
 local function active() return Store.State().activeRaid ~= nil end
+
+-- The selected held copy, if I still hold it as held (REQ-LOOT-26).
+local function heldCopy()
+    local c = view.copy and Store.State().copies[view.copy]
+    if c and c.held and c.holder == Env.Me() then return c end
+    return nil
+end
+
+-- REQ-LOOT-41: the winner I owe the selected item to (the picked copy first, else any copy of the item).
+local function owedFor()
+    if not view.item then return nil end
+    local any
+    for _, o in ipairs(Q.Owed(Store.State(), Env.Me())) do
+        if view.copy and o.key == view.copy then return o end
+        if o.item == view.item and not any then any = o end
+    end
+    return any
+end
+
+-- REQ-LOOT-25: under "later", giving an unclear item to myself holds it for a roll-off.
+local function holdFor(player)
+    local S = Store.State()
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    local d = decision()
+    local _, held = LR.MLTarget(d, raid and raid.ml, Env.Me())
+    return held and player == Env.Me() or nil
+end
 
 local function announce()
     local r = view.item and ns.Prio.ForItem(Store.State(), view.item, ns.Loot.Present(), Env.Now())
@@ -89,7 +116,7 @@ local function build(f)
     f.edit:SetPoint("TOPLEFT")
     local function show()
         view.item = Env.ParseItem(f.edit:GetText())
-        view.slot = nil
+        view.slot, view.copy = nil, nil
         UI.Refresh()
     end
     f.edit.onEnter = show
@@ -102,7 +129,7 @@ local function build(f)
         local b = W.ItemIconButton(f, 30)
         b:SetPoint("TOPLEFT", (i - 1) * 36, -36)
         b:HookScript("OnClick", function(self)
-            view.item, view.slot = self.item, self.slot
+            view.item, view.slot, view.copy = self.item, self.slot, self.copy
             UI.Refresh()
         end)
         f.slots[i] = b
@@ -134,7 +161,7 @@ local function build(f)
         end
         row.cells[7]:SetWidth(150)
         row.give = W.Button(row, L.GIVE, 70, function(self)
-            if view.slot then ns.Loot.Give(view.slot, self.player) end
+            if view.slot then ns.Loot.Give(view.slot, self.player, holdFor(self.player)) end
         end, "primary")
         row.give:SetPoint("RIGHT", -6, 0)
         row.give:SetHeight(20)
@@ -185,21 +212,67 @@ local function build(f)
     f.stop:SetPoint("BOTTOMRIGHT")
     f.cancel = W.Button(f, L.CANCEL, 90, function() ns.RollOff.Finish(true) end)
     f.cancel:SetPoint("RIGHT", f.stop, "LEFT", -8, 0)
+    f.keep = W.Button(f, L.KEEP, 150, function() -- REQ-LOOT-26: I won it myself
+        local c = heldCopy()
+        if not c then return end
+        local key = c.key
+        UI.Confirm(L.CONFIRM_KEEP:format(W.ItemLink(c.item)), function()
+            local now = Store.State().copies[key]
+            if now and now.held and now.holder == Env.Me() then
+                Store.Author("LOOT_FIX", { key = key, player = Env.Me() })
+            end
+            if view.copy == key then view.copy = nil end
+        end)
+    end)
+    f.keep:SetPoint("BOTTOMRIGHT")
+    f.disenchant = W.Button(f, L.DISENCHANT, 120, function() -- REQ-LOOT-54
+        local S = Store.State()
+        local c = view.copy and S.copies[view.copy]
+        local raid = S.activeRaid and S.raids[S.activeRaid]
+        if not (c and raid and raid.de) then return end
+        local key = c.key
+        UI.Confirm(L.CONFIRM_DE_LATER:format(W.ItemLink(c.item), UI.Name(raid.de)), function()
+            local now = Store.State().copies[key]
+            if now and now.holder == Env.Me() and not now.de then
+                Store.Author("DISENCHANT", { raid = now.raid, item = now.item, player = raid.de })
+            end
+        end)
+    end)
+    f.disenchant:SetPoint("BOTTOMLEFT", 276, 0)
+    f.trade = W.Button(f, "", 190, function(self) -- REQ-LOOT-41
+        if self.player then ns.Trade.Open(self.player) end
+    end, "primary")
+    f.trade:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.text and self.text:GetText() or "", 1, 1, 1)
+        GameTooltip:AddLine(L.TRADE_TIP, 0.8, 0.8, 0.9, true)
+        GameTooltip:Show()
+    end)
+    f.trade:HookScript("OnLeave", function() GameTooltip:Hide() end)
     f.timer = W.Text(f, 12, "text")
     f.timer:SetPoint("RIGHT", f.cancel, "LEFT", -10, 0)
 end
 
--- Loot window slots, or in collect mode the items I hold from the running raid (REQ-UI-04).
+-- Loot window slots; else the copies I hold for a roll-off (REQ-LOOT-26) and, in collect mode, the items I
+-- hold from the running raid (REQ-UI-04).
 local function slotItems()
     if #ns.Loot.slots > 0 then return ns.Loot.slots, L.LOOT_WINDOW end
     local S = Store.State()
-    local raid = S.activeRaid and S.raids[S.activeRaid]
-    if not raid or raid.mode ~= "collect" or raid.lead ~= Env.Me() then return {}, "" end
-    local out = {}
-    for _, c in ipairs(Q.Holdings(S, Env.Me())) do
-        if c.raid == raid.id then out[#out + 1] = { item = c.item } end
+    local me = Env.Me()
+    local out, seen = {}, {}
+    for _, c in ipairs(Q.Held(S, me)) do
+        out[#out + 1] = { item = c.item, copy = c.key }
+        seen[c.key] = true
     end
-    return out, #out > 0 and L.COLLECTED_ITEMS or ""
+    local held = #out > 0
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    if raid and raid.mode == "collect" and raid.lead == me then
+        for _, c in ipairs(Q.Holdings(S, me)) do
+            if c.raid == raid.id and not seen[c.key] then out[#out + 1] = { item = c.item, copy = c.key } end
+        end
+    end
+    if #out == 0 then return out, "" end
+    return out, held and L.HELD_ITEMS or L.COLLECTED_ITEMS
 end
 
 local function refresh(f)
@@ -209,8 +282,9 @@ local function refresh(f)
         local s = items[i]
         b:SetShown(s ~= nil)
         if s then
-            b:SetItem(s.item, s.item == view.item and "selected" or nil)
-            b.slot = s.slot
+            local selected = s.item == view.item and (s.copy == nil or s.copy == view.copy)
+            b:SetItem(s.item, selected and "selected" or nil)
+            b.slot, b.copy = s.slot, s.copy
         end
     end
     f.slotsLabel:SetText(label)
@@ -226,11 +300,28 @@ local function refresh(f)
     f.reroll:SetShown(not running and ro ~= nil and ro.result ~= nil and ro.result.tie and staff and active())
     f.stop:SetShown(running and ro.by == Env.Me())
     f.cancel:SetShown(running and ro.by == Env.Me())
+    f.keep:SetShown(heldCopy() ~= nil and staff and not running)
+    f.keep:SetEnabled(Store.ready)
+    local owed = not running and owedFor()
+    local raidNow = S.activeRaid and S.raids[S.activeRaid]
+    local mine = view.copy and S.copies[view.copy]
+    f.disenchant:SetShown(staff and not running and not owed and raidNow ~= nil and raidNow.de ~= nil
+        and mine ~= nil and mine.holder == Env.Me() and not mine.de)
+    f.disenchant:SetEnabled(Store.ready)
+    f.trade:SetShown(owed ~= nil and owed ~= false)
+    if owed then
+        f.trade.player = owed.player
+        f.trade:SetLabel(L.TRADE_TO:format(UI.Name(owed.player)) .. (owed.de and (" (" .. L.DE_SHORT .. ")") or ""))
+        f.trade:ClearAllPoints()
+        if f.keep:IsShown() then f.trade:SetPoint("RIGHT", f.keep, "LEFT", -8, 0) else f.trade:SetPoint("BOTTOMRIGHT") end
+    end
     f.timer:SetText(running and L.RO_LEFT:format(math.max(0, math.ceil(ro.startedAt + ro.seconds - GetTime()))) or "")
     if not d then
         f.info:SetText("")
     elseif not active() then
-        f.info:SetText(L.RO_NO_RAID) -- prio lookup only
+        f.info:SetText(heldCopy() and L.HELD_NO_RAID or L.RO_NO_RAID) -- prio lookup only
+    elseif heldCopy() then
+        f.info:SetText(Theme.Color("warn", L.HELD_INFO)) -- REQ-LOOT-26
     elseif d.kind == "free" then
         f.info:SetText(Theme.Color("warn", L.NO_CANDIDATES))
     elseif not LR.NeedsRollOff(d) then

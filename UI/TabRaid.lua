@@ -79,32 +79,117 @@ local function build(f)
     -- raid
     local h = UI.Heading(c, L.TAB_RAID); at(h); y = y + 26
     f.raidStatus = W.Text(c, 12, "text"); at(f.raidStatus); y = y + 22
-    f.start = W.Button(c, L.START_RAID, 130, ns.Raid.Start, "primary"); at(f.start)
+    f.start = W.Button(c, L.START_RAID, 130, function()
+        -- the typed loot officer and disenchanter count from the start (REQ-LOOT-03, -50)
+        local ui = Store.DB().ui
+        ui.lootLead = Env.ResolveName(f.lead:GetText())
+        ui.deName = Env.ResolveName(f.de:GetText())
+        ns.Raid.Start()
+    end, "primary"); at(f.start)
     f.close = W.Button(c, L.CLOSE_RAID, 130, ns.Raid.Close); at(f.close, 138)
     y = y + 34
-    -- group-loot mode and loot officer (REQ-LOOT-03): chosen before the start, changeable while it runs
-    f.mode = W.Button(c, "", 230, function()
-        local ui = Store.DB().ui
-        ui.lootMode = (ns.Raid.LootMode() == "collect") and "gate" or "collect"
+    -- loot rules of the raid (REQ-UI-23): one labelled row each, the explanation on the line below it
+    -- (the content is only ~660 wide: text beside the controls was cut off, user 2026-12-13)
+    local LABEL_W, CTRL_X, SET_X, INFO_W = 120, 124, 352, 520
+    local function label(text)
+        local t = W.Text(c, 12, "text"); at(t, 0, 7); t:SetText(text); t:SetWidth(LABEL_W)
+        return t
+    end
+    local function info(dy) -- up to two lines under the control
+        local t = W.Text(c, 11, "dim"); at(t, CTRL_X, dy or 30); t:SetWidth(INFO_W); t:SetWordWrap(true)
+        t:SetJustifyV("TOP")
+        return t
+    end
+    -- change one value of the running raid (RAID_MODE with everything else unchanged)
+    local function applyRaid(change)
+        local S = Store.State()
+        local raid = S.activeRaid and S.raids[S.activeRaid]
+        if not raid then return end
+        local d = { raid = raid.id, mode = raid.mode, lead = raid.lead, ml = raid.ml, de = raid.de or false }
+        for k, v in pairs(change) do d[k] = v end
+        Store.Author("RAID_MODE", d)
+    end
+    local function current()
+        local S = Store.State()
+        return S.activeRaid and S.raids[S.activeRaid]
+    end
+
+    h = W.Text(c, 12, "accent2"); at(h); h:SetText(L.LOOT_RULES); y = y + 22
+
+    label(L.ROW_GROUP_LOOT)
+    f.mode = W.Button(c, "", 220, function() -- REQ-LOOT-03: at once while a raid runs
+        local raid = current()
+        local mode = ((raid and raid.mode) or ns.Raid.LootMode()) == "collect" and "gate" or "collect"
+        Store.DB().ui.lootMode = mode
+        applyRaid({ mode = mode })
         UI.Refresh()
-    end); at(f.mode)
+    end); at(f.mode, CTRL_X)
     hoverTip(f.mode, textTip(L.GL_MODE_TIP_TITLE, L.GL_MODE_TIP))
-    f.lead = W.Edit(c, 150, L.LOOT_OFFICER); at(f.lead, 238)
+    f.modeInfo = info()
+    y = y + 62
+
+    label(L.ROW_MASTER_LOOT)
+    f.ml = W.Button(c, "", 220, function() -- REQ-LOOT-22: at once while a raid runs
+        local raid = current()
+        local ml = ((raid and raid.ml) or ns.Raid.MLMode()) == "later" and "spot" or "later"
+        Store.DB().ui.mlMode = ml
+        applyRaid({ ml = ml })
+        UI.Refresh()
+    end); at(f.ml, CTRL_X)
+    hoverTip(f.ml, textTip(L.ML_MODE_TIP_TITLE, L.ML_MODE_TIP))
+    f.mlInfo = info()
+    -- the game's loot method; the leader can make themselves master looter (REQ-LOOT-56)
+    f.lootGame = info(58)
+    f.makeML = W.Button(c, L.MAKE_ME_ML, 190, function()
+        if InCombatLockdown() then return Env.Print(L.NOT_IN_COMBAT) end
+        if not Env.SetMasterLooter(Env.Me()) then Env.Print(L.MAKE_ME_ML_FAILED) end
+        C_Timer.After(1, UI.Refresh)
+    end, "primary"); at(f.makeML, SET_X)
+    y = y + 92
+
+    label(L.LOOT_OFFICER)
+    f.lead = W.Edit(c, 220, L.LOOT_OFFICER); at(f.lead, CTRL_X)
     hoverTip(f.lead, textTip(L.LOOT_OFFICER, L.LOOT_OFFICER_TIP))
     W.Suggest(f.lead, function() return ns.Raid.StaffNames() end)
-    f.setMode = W.Button(c, L.SET, 70, function()
+    local function applyLead()
         local p = Env.ResolveName(f.lead:GetText())
-        Store.DB().ui.lootLead = p
-        local S = Store.State()
-        if S.activeRaid then
-            Store.Author("RAID_MODE", { raid = S.activeRaid, mode = ns.Raid.LootMode(), lead = p or Env.Me() })
+        if p and not Store.IsStaff(p) then
+            Env.Print(L.LEAD_NOT_OFFICER:format(p))
+            return
         end
+        Store.DB().ui.lootLead = p
+        local raid = current()
+        if raid and raid.lead ~= (p or Env.Me()) then applyRaid({ lead = p or Env.Me() }) end
+        if f.lead.ClearFocus then f.lead:ClearFocus() end
+        f.leadShown = nil
         UI.Refresh()
-    end); at(f.setMode, 396)
-    hoverTip(f.setMode, textTip(L.SET, L.SET_MODE_TIP))
-    y = y + 30
-    f.modeInfo = W.Text(c, 11, "dim"); at(f.modeInfo); f.modeInfo:SetWidth(620); f.modeInfo:SetWordWrap(true)
-    y = y + 30
+    end
+    f.lead.onEnter = applyLead
+    f.setMode = W.Button(c, L.SET, 70, applyLead); at(f.setMode, SET_X)
+    hoverTip(f.setMode, textTip(L.SET, L.SET_LEAD_TIP))
+    f.leadInfo = info()
+    y = y + 62
+
+    -- disenchanter (REQ-LOOT-50): items nobody wants go to them, in every loot mode
+    label(L.DISENCHANTER)
+    f.de = W.Edit(c, 220, L.DISENCHANTER); at(f.de, CTRL_X)
+    hoverTip(f.de, textTip(L.DISENCHANTER, L.DISENCHANTER_TIP))
+    W.Suggest(f.de, function() return Env.GroupNames() end)
+    local function applyDE()
+        local de = Env.ResolveName(f.de:GetText())
+        Store.DB().ui.deName = de
+        local raid = current()
+        if raid and raid.de ~= de then applyRaid({ de = de or false }) end
+        if f.de.ClearFocus then f.de:ClearFocus() end
+        f.deShown = nil -- follow the saved value again
+        UI.Refresh()
+    end
+    f.de.onEnter = applyDE
+    f.setDE = W.Button(c, L.SET, 70, applyDE); at(f.setDE, SET_X)
+    hoverTip(f.setDE, textTip(L.SET, L.SET_DE_TIP))
+    f.deInfo = info()
+    y = y + 66
+
     f.benchName = W.Edit(c, 190, L.PLAYER_NAME); at(f.benchName)
     W.Suggest(f.benchName, function() return Q.Raiders(Store.State()) end) -- only members can be benched
     f.bench = W.Button(c, L.BENCH, 110, function()
@@ -219,18 +304,47 @@ local function refresh(f)
     end
     f.start:SetEnabled(staff and ready and not raid)
     f.close:SetEnabled(staff and ready and raid ~= nil)
-    if raid and f.modeRaid ~= raid.id then -- a running raid: start from its mode and loot officer
+    if raid and f.modeRaid ~= raid.id then -- a running raid: start from its values
         f.modeRaid = raid.id
-        Store.DB().ui.lootMode, Store.DB().ui.lootLead = raid.mode, raid.lead
+        local ui = Store.DB().ui
+        ui.lootMode, ui.lootLead, ui.mlMode, ui.deName = raid.mode, raid.lead, raid.ml, raid.de
     end
-    local mode = ns.Raid.LootMode()
-    f.mode:SetLabel(L.GL_MODE:format(mode == "collect" and L.MODE_COLLECT or L.MODE_GATE))
+    -- REQ-UI-23: the running raid's values, else what the next start will use
+    local mode = raid and raid.mode or ns.Raid.LootMode()
+    f.mode:SetLabel(mode == "collect" and L.MODE_COLLECT or L.MODE_GATE)
     f.mode:SetEnabled(staff and ready)
-    if not f.lead:HasFocus() then f.lead:SetText(raid and raid.lead or ns.Raid.LootLead() or "") end
-    f.setMode:SetShown(raid ~= nil)
+    f.modeInfo:SetText(mode == "collect" and L.MODE_COLLECT_INFO or L.MODE_GATE_INFO)
+    local ml = raid and raid.ml or ns.Raid.MLMode()
+    f.ml:SetLabel(ml == "later" and L.ML_LATER or L.ML_SPOT)
+    f.ml:SetEnabled(staff and ready)
+    f.mlInfo:SetText(ml == "later" and L.ML_LATER_INFO or L.ML_SPOT_INFO)
+    local method, looter = Env.LootMethod()
+    local me = Env.Me()
+    if method == "master" then
+        f.lootGame:SetText(Theme.Color("good", L.GAME_ML_ON:format(looter and UI.Name(looter) or "?")))
+    else
+        local name = method and L["LOOT_METHOD_" .. method] or "?"
+        if name == "LOOT_METHOD_" .. tostring(method) then name = tostring(method) end
+        f.lootGame:SetText(Theme.Color("warn", L.GAME_ML_OFF:format(name)))
+    end
+    local leader = IsInGroup() and UnitIsGroupLeader and UnitIsGroupLeader("player")
+    f.makeML:SetShown(leader and not (method == "master" and looter == me) and true or false)
+
+    local leadWant = raid and raid.lead or ns.Raid.LootLead() or ""
+    if not f.lead:HasFocus() and leadWant ~= f.leadShown then -- typed text is never overwritten
+        f.lead:SetText(leadWant)
+        f.leadShown = leadWant
+    end
     f.setMode:SetEnabled(staff and ready)
-    local now = raid and L.MODE_NOW:format(raid.mode == "collect" and L.MODE_COLLECT or L.MODE_GATE, UI.Name(raid.lead)) or L.MODE_BEFORE_START
-    f.modeInfo:SetText((mode == "collect" and L.MODE_COLLECT_INFO or L.MODE_GATE_INFO) .. "  " .. now)
+    f.leadInfo:SetText(L.LOOT_OFFICER_INFO)
+    local deWant = raid and (raid.de or "") or (ns.Raid.DEName() or "")
+    if not f.de:HasFocus() and deWant ~= f.deShown then
+        f.de:SetText(deWant)
+        f.deShown = deWant
+    end
+    f.setDE:SetEnabled(staff and ready)
+    local de = raid and raid.de or (not raid and ns.Raid.DEName())
+    f.deInfo:SetText(L.DE_INFO .. " " .. (de and L.DE_NOW:format(UI.Name(de)) or L.DE_NONE))
     for _, b in ipairs({ f.bench, f.unbench }) do b:SetEnabled(staff and ready and raid ~= nil) end
 
     local reqs = Q.PendingRequests(S)

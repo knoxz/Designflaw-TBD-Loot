@@ -14,7 +14,24 @@ local M = {
     greedSelf = matcher(_G.LOOT_ROLL_GREED_SELF),
     passSelf = matcher(_G.LOOT_ROLL_PASSED_SELF),
     passAutoSelf = matcher(_G.LOOT_ROLL_PASSED_SELF_AUTO),
+    allPassed = _G.LOOT_ROLL_ALL_PASSED and matcher(_G.LOOT_ROLL_ALL_PASSED) or function() end,
 }
+
+-- REQ-LOOT-55: everyone passed: the disenchanter loots it from the corpse.
+function GroupLoot.AllPassed(link)
+    local S = Store.State()
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    local item = Env.ItemIDFromLink(link)
+    if not raid or not raid.de or not item then return end
+    local quality = Env.ItemQuality(link)
+    if quality and quality < Q.Setting(S, "minQuality") then return end
+    local me = Env.Me()
+    if raid.lead == me then
+        Env.SayGroup(L.DE_ALL_PASSED:format(Env.ChatLink(item), raid.de))
+        Store.Author("DISENCHANT", { raid = raid.id, item = item, player = raid.de })
+    end
+    if raid.de == me then Env.Print(L.DE_LOOT_IT:format(Env.ChatLink(item))) end
+end
 
 ------------------------------------------------------------------------
 -- Decisions (REQ-LOOT-01, -02)
@@ -309,6 +326,8 @@ Env.On("CHAT_MSG_LOOT", function(_, msg)
     if not Env.Readable(msg) or not Store.State().activeRaid then return end
     local c = M.need(msg)
     if c then return GroupLoot.CheckNeed(Env.ResolveName(c[1]), c[2]) end
+    c = M.allPassed(msg)
+    if c then return GroupLoot.AllPassed(c[1]) end
     c = M.needSelf(msg)
     if c then
         GroupLoot.CheckNeed(Env.Me(), c[1])

@@ -2,7 +2,7 @@
 local _, ns = ...
 local Env, Store, Q = ns.Env, ns.Store, ns.Query
 
-local Loot = { slots = {}, pendingAssign = {}, rollWins = {} }
+local Loot = { slots = {}, pendingAssign = {}, pendingHold = {}, rollWins = {} }
 ns.Loot = Loot
 
 local matcher = ns.Pattern.FromFormat
@@ -62,7 +62,9 @@ local function onLootMessage(_, msg)
     local assigned = Loot.pendingAssign[assignKey]
     if assigned and GetTime() - assigned < 60 and staff then
         Loot.pendingAssign[assignKey] = nil
-        Store.Author("LOOT_ASSIGN", { raid = rid, item = item, player = player, seq = seq }) -- REQ-ITEM-03
+        local hold = Loot.pendingHold[assignKey] and player == me or nil -- REQ-LOOT-25: held for a roll-off
+        Loot.pendingHold[assignKey] = nil
+        Store.Author("LOOT_ASSIGN", { raid = rid, item = item, player = player, seq = seq, hold = hold }) -- REQ-ITEM-03
     elseif staff or player == me then
         -- Assumption (log size): staff clients and the receiver report
         local how = Loot.rollWins[assignKey] and GetTime() - Loot.rollWins[assignKey] < 60 and "roll" or "loot"
@@ -101,7 +103,8 @@ function Loot.CanMasterLoot()
 end
 
 -- Hand a loot slot to a player through native master loot. Returns true on success.
-function Loot.Give(slot, player)
+-- hold: I give it to myself to roll it out later (REQ-LOOT-25).
+function Loot.Give(slot, player, hold)
     if not Loot.CanMasterLoot() then
         Env.Print(ns.L.ML_UNAVAILABLE)
         return false
@@ -111,7 +114,10 @@ function Loot.Give(slot, player)
         if candidate and Env.ResolveName(candidate) == player then
             local link = GetLootSlotLink(slot)
             local item = Env.ItemIDFromLink(link)
-            if item then Loot.pendingAssign[item .. "|" .. player] = GetTime() end
+            if item then
+                Loot.pendingAssign[item .. "|" .. player] = GetTime()
+                Loot.pendingHold[item .. "|" .. player] = hold and player == Env.Me() or nil
+            end
             GiveMasterLoot(slot, ci)
             Env.Debug("GiveMasterLoot " .. tostring(link) .. " -> " .. player)
             return true
