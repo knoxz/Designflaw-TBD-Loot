@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0 (2026-12-13)
+
+- Master loot can now be handled two ways, chosen in Manage per raid: "Roll on the spot" (as before) or "Hold and
+  roll later". With "Hold and roll later", an item with exactly one best-prio player goes straight to them; everything
+  else goes to the master looter, who rolls it out later. "Distribute all" in the loot panel hands out the whole loot
+  window this way. Held items count as received for nobody until they reach the winner.
+- Held items show up in the Loot tab's item strip, ready for "Request rolls". Items you already gave yourself can be
+  marked as held afterwards with "Hold" in the Raids tab; "Keep" records an item you won yourself.
+- "Trade to <name>" opens a trade with the roll-off winner, and whenever a trade opens with a player you owe items to,
+  the addon puts those items into the trade window. It never clicks "Trade" for you.
+- Disenchanter: officers can name one per raid in Manage. Items nobody rolls on, group-loot items everyone passed on,
+  or any item sent with the new "DE" / "Disenchant" buttons go to them. Disenchanted items count for nobody.
+- Loot panel: a "Me" button on every item gives it to yourself (held for a roll-off unless it is yours by prio).
+- Manage tab: the loot rules (group loot, master loot, loot officer, disenchanter) now sit in labelled rows with an
+  explanation each, the mode buttons take effect at once while a raid runs, and a group leader gets a
+  "Make me master looter" button. Typed names in the loot officer and disenchanter fields no longer vanish.
+- Raids tab: each item shows who has it now; hover it to see how it got there (drop, roll-offs, trades,
+  corrections, disenchanting) and whose BiS list it was on.
+- Everyone should update: older versions don't understand held and disenchanted items and will show a sync mismatch.
+
 ## 1.0.0 (2026-12-13)
 
 First full release.
