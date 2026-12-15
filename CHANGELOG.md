@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 (2026-12-15)
+
+- The first weeks of a phase no longer count for attendance, neither for nor against anyone, because the raid is new
+  then. New setting in Manage: "Uncounted weeks at phase start" (default 2, 0 turns it off). Before the first phase,
+  the weeks start with the roster's first raid. The Raids tab marks raids that don't count.
+- Attendance affects the prio only once the counted raids go back far enough, so missing one of two raids no longer
+  costs a tier. Until then everyone is Tier 1. New setting in Manage: "Attendance matters after (weeks)" (default 4,
+  0 turns it off). The percentage still shows, dimmed, and hovering a player shows from when it counts.
+- Both settings also apply to raids you already did, so tiers can change right after the update.
+- Everyone should update: older versions ignore the new settings and calculate a different prio.
+
 ## 1.1.0 (2026-12-13)
 
 - Master loot can now be handled two ways, chosen in Manage per raid: "Roll on the spot" (as before) or "Hold and
