@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 (2026-12-15)
+
+- New optional armor class rule, off by default: a checkbox under Settings in Manage. Players may list armor of a lower
+  armor class, but a player whose own armor class matches the item goes first, even with a worse prio. Cloaks, weapons,
+  shields, off-hands, jewelry, trinkets and relics are exempt.
+- The addon warns and the officer decides. If an item has both a matching and a non-matching candidate, the loot panel
+  and the Loot tab name both sides, and the Loot tab marks whose armor class matches.
+- "Give" to a non-matching player asks first. "Distribute all" leaves such an item in the loot window, unless it would
+  go to a matching player, and says why in chat.
+- Prio numbers, their order and who may roll or Need don't change. With group loot in "Prio gate" mode, a matching
+  player with a worse prio still can't Need.
+- Everyone who hands out loot should update: older versions don't show the warnings.
+
 ## 1.2.0 (2026-12-15)
 
 - The first weeks of a phase no longer count for attendance, neither for nor against anyone, because the raid is new
