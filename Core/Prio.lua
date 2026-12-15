@@ -25,7 +25,7 @@ function Prio.ForItem(S, item, present, now)
             local info = Q.PlayerInfo(S, player, now)
             candidates[#candidates + 1] = {
                 player = player, prio = info.base, tier = info.tier, pct = info.pct, att = info.att, total = info.total,
-                received = info.received, penalty = info.penalty, weeks = info.weeks,
+                counts = info.counts, countsFrom = info.countsFrom, received = info.received, penalty = info.penalty, weeks = info.weeks,
             }
         end
     end

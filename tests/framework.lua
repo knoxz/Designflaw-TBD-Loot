@@ -48,11 +48,14 @@ function T.World(startT)
 end
 
 -- Common setup: roster owned by "Olga Owner", officer "Otto Officer", and the usual test raiders as members
--- (REQ-ROLE-10). Owner and officer are not members.
+-- (REQ-ROLE-10). Owner and officer are not members. Attendance counts from the first raid (graceWeeks and minWeeks 0)
+-- unless the test sets them.
 T.OWNER, T.OFFICER = "Olga Owner", "Otto Officer"
 T.MEMBERS = { "Anna Alpha", "Bert Beta", "Carl Gamma", "Dora Delta", "Erik Absent" }
 function T.Roster(w, settings, members)
-    w:ev(T.OWNER, "ROSTER_CREATE", { guild = "TBD", settings = settings })
+    local s = { graceWeeks = 0, minWeeks = 0 }
+    for k, v in pairs(settings or {}) do s[k] = v end
+    w:ev(T.OWNER, "ROSTER_CREATE", { guild = "TBD", settings = s })
     w:ev(T.OWNER, "OFFICER_ADD", { player = T.OFFICER })
     if members ~= false then w:ev(T.OWNER, "MEMBER_ADD", { players = members or T.MEMBERS }) end
 end

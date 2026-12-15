@@ -419,6 +419,12 @@ local function settings()
     return ns.Query.Setting(S, "windowWeeks"), ns.Query.Setting(S, "penaltyWeeks")
 end
 
+-- "80% (4/5)", dimmed while attendance doesn't affect the prio yet (REQ-PRIO-13).
+function UI.AttendanceText(info)
+    local s = ("%d%% (%d/%d)"):format(info.pct, info.att, info.total)
+    return info.counts and s or Theme.Color("dim", s)
+end
+
 -- Legend line for tables that show prio.
 function UI.PrioLegend()
     return L.PRIO_LEGEND:format((settings()))
@@ -440,6 +446,13 @@ function UI.ColumnHeader(header, key, x)
         GameTooltip:SetText(L[key], 1, 1, 1)
         local window, per = settings()
         GameTooltip:AddLine(L[tip]:format(key == "COL_PENALTY" and per or window), 0.8, 0.8, 0.9, true)
+        local S = Store.State()
+        local grace, wait = ns.Query.Setting(S, "graceWeeks"), ns.Query.Setting(S, "minWeeks")
+        if key == "COL_ATTENDANCE" and grace > 0 then -- REQ-RAID-18
+            GameTooltip:AddLine(L.TIP_GRACE:format(grace), 0.8, 0.8, 0.9, true)
+        elseif key == "COL_TIER" and wait > 0 then -- REQ-PRIO-13
+            GameTooltip:AddLine(L.TIP_MIN_WEEKS:format(wait), 0.8, 0.8, 0.9, true)
+        end
         GameTooltip:Show()
     end)
     hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -458,6 +471,10 @@ function UI.PrioTooltip(owner, info)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:SetText(UI.Name(info.player), 1, 1, 1)
     line(L.TIP_ATTENDANCE:format(info.pct, info.att, info.total, window), L.TIER_N:format(info.tier))
+    if not info.counts then -- REQ-PRIO-13
+        GameTooltip:AddLine(info.countsFrom and L.TIP_ATT_FROM:format(UI.Time(info.countsFrom)) or L.TIP_ATT_NONE,
+            0.6, 0.6, 0.7, true)
+    end
     line(L.TIP_RECEIVED:format(info.received), "+" .. info.received)
     line(L.TIP_PENALTY:format(info.weeks or 0, per), "+" .. info.penalty)
     line(Theme.Color("title", L.COL_PRIO), Theme.Color("title", info.base or info.prio))

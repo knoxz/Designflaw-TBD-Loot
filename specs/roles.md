@@ -23,5 +23,7 @@
 | `bisSize` | 5 | 1–20 | BiS items per player |
 | `penaltyWeeks` | 4 | 1–52 | X in the new-raider penalty |
 | `windowWeeks` | 8 | 1–52 | N, the attendance window (**Assumption:** default 8) |
+| `graceWeeks` | 2 | 0–52 | weeks at the start of a phase whose raids don't count for attendance (REQ-RAID-18; **Assumption:** default 2) |
+| `minWeeks` | 4 | 0–52 | weeks of counted raids before attendance affects the prio (REQ-PRIO-13; **Assumption:** default 4) |
 | `minGuild` | 15 | 1–40 | guild members needed in the raid group for attendance tracking |
 | `minQuality` | 3 | 0–5 | lowest item quality tracked from raid loot (3 = rare) |

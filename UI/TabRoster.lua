@@ -167,7 +167,7 @@ local function build(f)
         local name = UI.PlayerText(S, info.player, true) -- class colour + role tag (REQ-UI-19)
         if not inGuild(info.player) then name = name .. Theme.Color("bad", " (" .. L.NOT_IN_GUILD .. ")") end
         row.cells[1]:SetText(name)
-        row.cells[2]:SetText(("%d%% (%d/%d)"):format(info.pct, info.att, info.total))
+        row.cells[2]:SetText(UI.AttendanceText(info))
         local tierColor = info.tier == 1 and "good" or (info.tier == 2 and "warn" or "dim")
         row.cells[3]:SetText(Theme.Color(tierColor, info.tier))
         row.cells[4]:SetText(info.received)

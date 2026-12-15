@@ -328,7 +328,12 @@ assert(tip[2] and tip[2]:find("75 %", 1, true), "tier header tip")
 ro.heads.COL_PENALTY.hit.scripts.OnEnter(ro.heads.COL_PENALTY.hit)
 assert(tip[2]:find("4", 1, true), "penalty header tip uses penaltyWeeks: " .. tip[2])
 ro.list.rows[1].scripts.OnEnter(ro.list.rows[1])
-assert(#tip == 6 and tip[2]:find(ns.L.TIER_N:format(3), 1, true), "row breakdown: " .. table.concat(tip, " / "))
+assert(#tip == 7 and tip[2]:find(ns.L.TIER_N:format(1), 1, true) and tip[3] == ns.L.TIP_ATT_NONE, -- REQ-PRIO-13
+    "row breakdown: " .. table.concat(tip, " / "))
+ro.heads.COL_ATTENDANCE.hit.scripts.OnEnter(ro.heads.COL_ATTENDANCE.hit)
+assert(tip[3] == ns.L.TIP_GRACE:format(2), "attendance header names the uncounted weeks")
+ro.heads.COL_TIER.hit.scripts.OnEnter(ro.heads.COL_TIER.hit)
+assert(tip[3] == ns.L.TIP_MIN_WEEKS:format(4), "tier header names the wait")
 do -- REQ-UI-19: class colours, role tag, nesting
     fire("GUILD_ROSTER_UPDATE")
     assert(G.TBDLootDB.classes["Design Paws"] == "MAGE" and G.TBDLootDB.classes["Design Frost"] == "DRUID", "classes learnt")
@@ -594,6 +599,7 @@ ns.UI.Show("raids")
 local rf = ns.UI.pages.raids.frame
 local rid = ns.Store.State().raidList[1]
 assert(rf.selected == rid, "newest raid selected")
+assert(rf.sub.text:find(ns.L.RAID_NOT_COUNTED, 1, true), "first raid of the phase marked: " .. rf.sub.text) -- REQ-RAID-18
 assert(rf.list.rows[1].info.text == ns.L.RAID_COUNTS:format(0, 1), "raid row: " .. tostring(rf.list.rows[1].info.text))
 local lootRow = rf.loot[1]
 assert(lootRow.line1.text:find("Design Paws", 1, true), "receiver shown")

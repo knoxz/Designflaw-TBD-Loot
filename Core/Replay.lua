@@ -8,7 +8,7 @@ ns.Replay = Replay
 local function fresh(verdicts)
     return {
         roster = nil,         -- { id, owner, officers = {}, guild, settings, createdT }
-        raids = {},           -- [raidId] = { id, startT, closeT, startedBy, attendees = {}, bench = {}, manual = {}, phase }
+        raids = {},           -- [raidId] = { id, startT, closeT, startedBy, attendees = {}, bench = {}, manual = {}, phase, phaseT }
         raidList = {},        -- raid ids in start order
         activeRaid = nil,
         firstRaidT = nil,
@@ -242,6 +242,7 @@ K.RAID_START = {
         if not isStaff(S, lead) then return "lead not an officer" end -- REQ-LOOT-03
         S.raids[id] = {
             id = id, startT = ev.t, startedBy = ev.a, attendees = {}, bench = {}, manual = {}, phase = S.phase.n,
+            phaseT = S.phase.startT, -- REQ-RAID-18; nil before the first phase
             mode = ev.d.mode or "gate", lead = lead, ml = ev.d.ml or "spot", rolls = {}, wrongNeeds = {},
             de = ev.d.de, disenchants = {}, -- REQ-LOOT-50
         }

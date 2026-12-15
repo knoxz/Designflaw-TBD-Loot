@@ -182,7 +182,7 @@ local function build(f)
         local winMark = c.winner and Theme.Color("good", "  « " .. L.RO_WINNER_MARK) or ""
         row.cells[1]:SetText(c.prio and Theme.Color("accent2", c.prio) or "")
         row.cells[2]:SetText(name .. tieMark)
-        row.cells[3]:SetText(c.pct and ("%d%% (%d/%d)"):format(c.pct, c.att, c.total) or "")
+        row.cells[3]:SetText(c.pct and UI.AttendanceText(c) or "")
         row.cells[4]:SetText(c.tier or "")
         row.cells[5]:SetText(c.received or "")
         row.cells[6]:SetText(c.penalty and (c.penalty > 0 and ("+" .. c.penalty) or "0") or "")

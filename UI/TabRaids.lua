@@ -503,6 +503,9 @@ local function refresh(f)
         sub = sub .. "  ·  " .. Theme.Color("good", L.RUNNING)
     end
     sub = sub .. "  ·  " .. L.PHASE_N:format(raid.phase)
+    if not raid.deleted and not Q.CountsForAttendance(S, raid) then -- REQ-RAID-18
+        sub = sub .. "  ·  " .. Theme.Color("warn", L.RAID_NOT_COUNTED)
+    end
     if raid.deleted then sub = sub .. "  ·  " .. Theme.Color("bad", L.DELETED_BY:format(raid.deletedBy and UI.Name(raid.deletedBy) or "?")) end
     f.sub:SetText(sub)
     f.delete.restore = raid.deleted == true

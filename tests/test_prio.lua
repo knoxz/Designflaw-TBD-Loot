@@ -131,3 +131,41 @@ T.add("REQ-PRIO-03", "spec example: tier 1 with 1 item ties with tier 2 with 0; 
     T.eq(p.candidates[1].prio, 2); T.eq(p.candidates[2].prio, 2)
     T.eq(#p.groups, 1)
 end)
+
+T.add("REQ-PRIO-13", "attendance affects the prio only after minWeeks of counted raids", function()
+    T.eq(ns.Rules.SETTINGS.minWeeks.default, 4)
+    -- A attends every raid, B misses the second
+    local function info(weeks, settings, player, later)
+        local w = season(weeks, { [A] = range(1, weeks), [B] = { [1] = true } }, { settings = settings })
+        return Q.PlayerInfo(w:state(), player, w.t + (later or 0))
+    end
+    local set = { minWeeks = 4 }
+    local b = info(2, set, B)
+    T.eq(b.pct, 50); T.eq(b.tier, 1); T.eq(b.base, 1); T.eq(b.counts, false)
+    T.eq(b.countsFrom, 30000000 + 4 * ns.WEEK)
+    T.eq(info(4, set, B).tier, 1)  -- 3 weeks after the first counted raid
+    b = info(5, set, B)            -- 4 weeks after it: 1 of 5
+    T.eq(b.counts, true); T.eq(b.tier, 3)
+    T.eq(info(5, set, A).tier, 1)
+    T.eq(info(2, { minWeeks = 0 }, B).tier, 3) -- off
+    -- the wait starts after the uncounted weeks of the phase (REQ-RAID-18)
+    local both = { graceWeeks = 2, minWeeks = 4 }
+    b = info(1, both, B)
+    T.eq(b.total, 0); T.eq(b.tier, 1); T.eq(b.countsFrom, nil)
+    T.eq(info(6, both, B).tier, 1)
+    T.eq(info(7, both, B).tier, 3)
+    -- a wait as long as the window still ends
+    T.eq(info(4, { minWeeks = 4, windowWeeks = 4 }, B).tier, 3)
+    T.eq(info(1, { minWeeks = 52, windowWeeks = 1 }, C).tier, 3)
+    -- no raid left in the window: nobody is punished
+    T.eq(info(5, set, B, 20 * ns.WEEK).tier, 1)
+end)
+
+T.add("REQ-PRIO-13", "candidates carry whether attendance counts", function()
+    local w = season(2, { [A] = range(1, 2), [B] = range(1, 1) },
+        { lists = { [A] = { 1 }, [B] = { 1 } }, settings = { minWeeks = 4 }, open = true })
+    local p = Prio.ForItem(w:state(), 1, { A, B }, w.t)
+    T.same(p.groups[1].players, { A, B })
+    T.eq(p.candidates[2].counts, false)
+    T.ok(p.candidates[2].countsFrom)
+end)

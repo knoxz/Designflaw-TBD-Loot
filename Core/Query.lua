@@ -66,18 +66,40 @@ function Q.RaidLoot(S, raidId)
     return out
 end
 
--- REQ-RAID-09: attended / roster raids started within the window.
+-- The first raid that is not deleted (REQ-RAID-15), or nil.
+local function firstRaidT(S)
+    for _, id in ipairs(S.raidList) do
+        if not S.raids[id].deleted then return S.raids[id].startT end
+    end
+    return nil
+end
+
+-- REQ-RAID-18: false for raids in the first graceWeeks of their phase.
+function Q.CountsForAttendance(S, raid)
+    local phaseT = raid.phaseT or firstRaidT(S) or raid.startT
+    return raid.startT >= phaseT + Q.Setting(S, "graceWeeks") * ns.WEEK
+end
+
+-- REQ-RAID-09: attended / counted roster raids started within the window, and the start of the oldest of them.
 function Q.Attendance(S, player, now)
     local from = now - Q.Setting(S, "windowWeeks") * ns.WEEK
-    local att, total = 0, 0
+    local att, total, oldest = 0, 0, nil
     for _, id in ipairs(S.raidList) do
         local raid = S.raids[id]
-        if not raid.deleted and raid.startT >= from and raid.startT <= now then -- REQ-RAID-15
+        if not raid.deleted and raid.startT >= from and raid.startT <= now -- REQ-RAID-15
+            and Q.CountsForAttendance(S, raid) then
             total = total + 1
+            if not oldest or raid.startT < oldest then oldest = raid.startT end
             if Q.Attended(raid, player) then att = att + 1 end
         end
     end
-    return att, total
+    return att, total, oldest
+end
+
+-- REQ-PRIO-13: when attendance starts to affect the prio, given the oldest counted raid; nil while no raid counts.
+function Q.AttendanceFrom(S, oldest)
+    if not oldest then return nil end
+    return oldest + math.min(Q.Setting(S, "minWeeks"), Q.Setting(S, "windowWeeks") - 1) * ns.WEEK
 end
 
 -- REQ-PRIO-02 (integer math, strict boundaries)
@@ -123,10 +145,7 @@ end
 -- REQ-PRIO-05
 function Q.PhaseStartT(S)
     if S.phase.n > 0 then return S.phase.startT end
-    for _, id in ipairs(S.raidList) do -- the first raid that is not deleted (REQ-RAID-15)
-        if not S.raids[id].deleted then return S.raids[id].startT end
-    end
-    return nil
+    return firstRaidT(S)
 end
 
 -- REQ-PRIO-06
@@ -151,13 +170,15 @@ end
 
 -- Everything the roster tab shows for one player.
 function Q.PlayerInfo(S, player, now)
-    local att, total = Q.Attendance(S, player, now)
-    local tier = Q.Tier(att, total)
+    local att, total, oldest = Q.Attendance(S, player, now)
+    local countsFrom = Q.AttendanceFrom(S, oldest)
+    local counts = countsFrom ~= nil and now >= countsFrom
+    local tier = counts and Q.Tier(att, total) or 1 -- REQ-PRIO-13
     local received = Q.ReceivedCount(S, player)
     local penalty, weeks = Q.Penalty(S, player, now)
     return {
         player = player, att = att, total = total, pct = total > 0 and math.floor(att * 100 / total) or 0,
-        tier = tier, received = received, penalty = penalty, weeks = weeks, base = tier + received + penalty,
+        counts = counts, countsFrom = countsFrom, tier = tier, received = received, penalty = penalty, weeks = weeks, base = tier + received + penalty,
         list = Q.List(S, player), role = Q.IsOwner(S, player) and "owner" or (Q.IsStaff(S, player) and "officer" or nil),
     }
 end

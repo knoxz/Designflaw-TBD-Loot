@@ -97,3 +97,44 @@ T.add("REQ-RAID-09", "attendance window of N weeks", function()
     local s = ns.Replay.Run({})
     T.same({ Q.Attendance(s, A, now) }, { 0, 0 })
 end)
+
+T.add("REQ-RAID-18", "raids in the first weeks of a phase don't count for attendance", function()
+    T.eq(ns.Rules.SETTINGS.graceWeeks.default, 2)
+    local w = T.World()
+    T.Roster(w, { graceWeeks = 2, windowWeeks = 52 })
+    local function raid(t, players)
+        local r = w:ev(T.OFFICER, "RAID_START", nil, t)
+        local rid = Id(r.a, r.n)
+        if players then w:ev(T.OFFICER, "ATTEND", { raid = rid, players = players }, t + 60) end
+        w:ev(T.OFFICER, "RAID_CLOSE", { raid = rid }, t + 3600)
+        return rid
+    end
+    local function att(p)
+        local a, n = Q.Attendance(w:state(), p, w.t)
+        return a .. "/" .. n
+    end
+    local t0 = 20000000
+    local first = raid(t0, { A })
+    raid(t0 + ns.WEEK, { A })
+    raid(t0 + 2 * ns.WEEK - 1, { A })
+    T.eq(att(A), "0/0"); T.eq(att(B), "0/0")
+    raid(t0 + 2 * ns.WEEK, { A, B }) -- exactly 2 weeks after the start counts
+    T.eq(att(A), "1/1"); T.eq(att(B), "1/1")
+    T.eq((Q.Penalty(w:state(), A, w.t)), 0) -- uncounted raids are still join raids
+    T.eq(Q.JoinT(w:state(), A, w.t), t0)
+    -- a new phase starts its own weeks; the raids before it keep their verdict
+    local p = t0 + 3 * ns.WEEK
+    w:ev(T.OFFICER, "PHASE_START", { name = "P2" }, p)
+    raid(p + ns.DAY, { A })
+    T.eq(att(A), "1/1")
+    raid(p + 2 * ns.WEEK, { A })
+    T.eq(att(A), "2/2"); T.eq(att(B), "1/2")
+    -- before the first phase event the weeks start with the first raid that is not deleted
+    w:ev(T.OFFICER, "RAID_DELETE", { raid = first })
+    T.eq(att(A), "1/1"); T.eq(att(B), "0/1")
+    w:ev(T.OFFICER, "RAID_RESTORE", { raid = first })
+    T.eq(att(A), "2/2")
+    -- 0 = off, also for past raids
+    w:ev(T.OFFICER, "SETTING", { key = "graceWeeks", value = 0 })
+    T.eq(att(A), "6/6")
+end)

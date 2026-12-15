@@ -8,6 +8,8 @@ Rules.SETTINGS = {
     bisSize      = { default = 5,  min = 1, max = 20 },
     penaltyWeeks = { default = 4,  min = 1, max = 52 },
     windowWeeks  = { default = 8,  min = 1, max = 52 },
+    graceWeeks   = { default = 2,  min = 0, max = 52 }, -- REQ-RAID-18
+    minWeeks     = { default = 4,  min = 0, max = 52 }, -- REQ-PRIO-13
     minGuild     = { default = 15, min = 1, max = 40 },
     minQuality   = { default = 3,  min = 0, max = 5 },
     rollSeconds  = { default = 30, min = 10, max = 120 }, -- REQ-LOOT-14
@@ -41,7 +43,7 @@ Rules.ML_MODES = { spot = true, later = true }    -- REQ-LOOT-22
 -- REQ-TEST-01, -02: test mode keeps its own log under another key, with settings for 2-3 players.
 function Rules.TestKey(guild) return guild .. " [Test]" end
 function Rules.IsTestKey(key) return type(key) == "string" and key:sub(-7) == " [Test]" end
-Rules.TEST_SETTINGS = { minGuild = 1, minQuality = 2, rollSeconds = 20 }
+Rules.TEST_SETTINGS = { minGuild = 1, minQuality = 2, rollSeconds = 20, graceWeeks = 0, minWeeks = 0 }
 Rules.MS_HIGH, Rules.OS_HIGH = 100, 99            -- REQ-LOOT-11, -12
 
 Rules.LOOT_GRACE = 3600   -- REQ-RAID-04, REQ-ITEM-04

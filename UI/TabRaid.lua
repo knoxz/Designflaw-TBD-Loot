@@ -2,7 +2,7 @@
 local _, ns = ...
 local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI
 
-local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "minGuild", "minQuality", "rollSeconds" }
+local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "graceWeeks", "minWeeks", "minGuild", "minQuality", "rollSeconds" }
 
 -- REQ-UI-22: every setting explains itself on hover --------------------------------------------
 local QUALITY_HEX = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000" }
