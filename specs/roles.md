@@ -27,3 +27,4 @@
 | `minWeeks` | 4 | 0–52 | weeks of counted raids before attendance affects the prio (REQ-PRIO-13; **Assumption:** default 4) |
 | `minGuild` | 15 | 1–40 | guild members needed in the raid group for attendance tracking |
 | `minQuality` | 3 | 0–5 | lowest item quality tracked from raid loot (3 = rare) |
+| `armorRule` | 0 | 0–1 | armor class rule (REQ-PRIO-14..16): 1 = on, 0 = off. A checkbox in the Manage tab (REQ-UI-24) |

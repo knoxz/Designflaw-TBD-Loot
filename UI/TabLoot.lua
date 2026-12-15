@@ -4,6 +4,7 @@ local _, ns = ...
 local Theme, W, Env, Store, Q, L, UI, LR = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI, ns.LootRules
 
 local view = { item = nil, slot = nil, copy = nil } -- copy: a held copy picked from the strip (REQ-LOOT-26)
+local conflict -- armor class conflict of the shown item, or nil (REQ-UI-25)
 
 local COLS = {
     { key = "COL_PRIO", x = 6 }, { key = "COL_PLAYER", x = 52 }, { key = "COL_ATTENDANCE", x = 230 },
@@ -144,6 +145,11 @@ local function build(f)
     f.info:SetWidth(640)
     f.info:SetWordWrap(true)
 
+    f.armor = W.Text(f, 12, "warn") -- REQ-UI-25: placed above the table in refresh
+    f.armor:SetWidth(640)
+    f.armor:SetWordWrap(true)
+    f.armor:Hide()
+
     f.header = CreateFrame("Frame", nil, f)
     f.header:SetPoint("TOPLEFT", 0, -130)
     f.header:SetPoint("TOPRIGHT", 0, -130)
@@ -160,8 +166,16 @@ local function build(f)
             row.cells[i] = t
         end
         row.cells[7]:SetWidth(150)
+        row.armor = W.Text(row, 10, "dim") -- REQ-UI-25: second line under the name
+        row.armor:SetPoint("LEFT", COLS[2].x, -7)
         row.give = W.Button(row, L.GIVE, 70, function(self)
-            if view.slot then ns.Loot.Give(view.slot, self.player, holdFor(self.player)) end
+            if not view.slot then return end
+            local slot, item, player, hold = view.slot, view.item, self.player, holdFor(self.player)
+            local armor = ns.Loot.ArmorConflict(item)
+            if not ns.Armor.IsMismatch(armor, player) then return ns.Loot.Give(slot, player, hold) end
+            UI.Confirm(UI.GiveQuestion(item, player, armor, true), function() -- REQ-LOOT-57
+                if ns.Loot.SlotHolds(slot, item) then ns.Loot.Give(slot, player, hold) end
+            end)
         end, "primary")
         row.give:SetPoint("RIGHT", -6, 0)
         row.give:SetHeight(20)
@@ -170,6 +184,10 @@ local function build(f)
     end, function(row, c)
         row.info = c
         local name = UI.PlayerText(Store.State(), c.player)
+        local mark = not c.ignored and UI.ArmorMark(conflict, c.player) or nil
+        row.armor:SetText(mark or "")
+        row.cells[2]:ClearAllPoints()
+        row.cells[2]:SetPoint("LEFT", COLS[2].x, mark and 6 or 0)
         if c.ignored then
             for i = 1, 6 do row.cells[i]:SetText("") end
             row.cells[2]:SetText(Theme.Color("dim", c.player)) -- ignored rolls stay dimmed
@@ -331,6 +349,20 @@ local function refresh(f)
     else
         f.info:SetText("")
     end
+    -- REQ-UI-25: the warning sits between the info line and the table; without one the table keeps its place
+    conflict = d and ns.Loot.ArmorConflict(view.item) or nil
+    local top = 130
+    f.armor:SetShown(conflict ~= nil)
+    if conflict then
+        f.armor:SetText(UI.ArmorWarning(conflict))
+        local y = 110 + math.max(14, f.info:GetStringHeight() or 0) + 4
+        f.armor:ClearAllPoints()
+        f.armor:SetPoint("TOPLEFT", 0, -y)
+        top = y + math.max(14, f.armor:GetStringHeight() or 0) + 6
+    end
+    f.header:ClearAllPoints()
+    f.header:SetPoint("TOPLEFT", 0, -top)
+    f.header:SetPoint("TOPRIGHT", 0, -top)
     local wrong = {}
     local raid = S.activeRaid and S.raids[S.activeRaid]
     for _, w in ipairs(raid and raid.wrongNeeds or {}) do

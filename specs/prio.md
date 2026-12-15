@@ -17,3 +17,14 @@
 | REQ-PRIO-11 | Officers see the ordering when they open loot as master looter and can hand the item to a candidate from it (`GiveMasterLoot` if the client has it). | G |
 | REQ-PRIO-12 | Prio is a view computed at query time with the current time; it is not stored. | R |
 | REQ-PRIO-13 | Attendance affects the prio only once the oldest counted raid in the window (REQ-RAID-09, -18) started at least `minWeeks` × 7 days ago (user, 2026-12-15: missing one of two raids must not mean 50 %). Until then, and while no raid counts, **everyone is Tier 1**; the percentage is still shown. The wait is at most `windowWeeks` − 1 weeks, because older raids leave the window. 0 turns the wait off. | T |
+
+## Armor class rule (user, 2026-12-15)
+
+Optional, off by default (`armorRule`, roles.md). Players may list armor of a lower armor class, but a candidate whose
+own armor class matches the item goes first, even with a worse prio number. The addon **warns and the officer decides**.
+
+| ID | Requirement | Verified |
+| --- | --- | --- |
+| REQ-PRIO-14 | **Matching.** A class's own armor class: plate = warrior, paladin; mail = hunter, shaman; leather = rogue, druid; cloth = priest, mage, warlock. An item has an armor class only if the game classes it as cloth, leather, mail or plate armor **and** it is worn on head, shoulders, chest (robes included), waist, legs, feet, wrists or hands. Everything else is exempt: cloaks (although the game classes them as cloth), weapons, shields, off-hands, jewelry, trinkets, relics, shirts, tabards. An unknown player class or item type is neither a match nor a mismatch; nothing is guessed. | T |
+| REQ-PRIO-15 | **Conflict.** An item has a conflict if the rule is on, the item has an armor class, and among its candidates (REQ-PRIO-01: present, listed, not received yet) at least one matches and at least one doesn't. The conflict names the matching and the non-matching candidates with armor class and prio, in candidate order (REQ-PRIO-09). | T |
+| REQ-PRIO-16 | The rule changes no prio number, candidate order, tie group or decision (REQ-LOOT-01), so who may roll or Need stays the same. | T |

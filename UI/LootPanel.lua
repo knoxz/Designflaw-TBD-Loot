@@ -3,6 +3,7 @@
 -- Under master-loot handling "later" (REQ-LOOT-22..24) each item has a target and "Distribute all" gives them out.
 local _, ns = ...
 local Theme, W, Env, Store, L, LR, Q = ns.Theme, ns.W, ns.Env, ns.Store, ns.L, ns.LootRules, ns.Query
+local Armor = ns.Armor
 
 local Panel = {}
 ns.LootPanel = Panel
@@ -27,13 +28,7 @@ local function maxLines(n)
     return 2
 end
 
--- Is the slot still in the loot window with the same item? (a confirm dialog can outlive it)
-local function slotHolds(slot, item)
-    for _, s in ipairs(ns.Loot.slots) do
-        if s.slot == slot and s.item == item then return true end
-    end
-    return false
-end
+local slotHolds = ns.Loot.SlotHolds
 
 local function give(button)
     local line = button.line
@@ -44,10 +39,12 @@ local function give(button)
     local function go()
         if slotHolds(slot, item) then ns.Loot.Give(slot, player, hold) end
     end
-    if r.expected and r.expected[player] then
+    local picked = r.expected and r.expected[player]
+    local conflict = ns.Loot.ArmorConflict(item)
+    if picked and not Armor.IsMismatch(conflict, player) then
         go()
-    else -- not who the addon picked: ask first
-        W.Confirm(L.CONFIRM_GIVE:format(W.ItemLink(item), ns.UI.Name(player)), go)
+    else -- not who the addon picked, or the wrong armor class (REQ-LOOT-57): ask first
+        W.Confirm(ns.UI.GiveQuestion(item, player, conflict, picked), go)
     end
 end
 
@@ -75,11 +72,20 @@ local function buildLine(r)
     return l
 end
 
--- REQ-LOOT-24: every item of the loot window to its target, one slot after another.
+local function tellSkipped(item, conflict)
+    Env.Print(L.ARMOR_SKIPPED:format(W.ItemLink(item), ns.UI.ArmorFirst(conflict, true)))
+end
+
+-- REQ-LOOT-24: every item of the loot window to its target, one slot after another. Items with an armor class
+-- conflict stay unless their target matches (REQ-LOOT-58); checked again before each item is given.
 local function distribute()
+    for _, p in ipairs(frame.skipped or {}) do tellSkipped(p.item, p.conflict) end
     for i, p in ipairs(frame.plan or {}) do
         C_Timer.After((i - 1) * 0.3, function()
-            if slotHolds(p.slot, p.item) then ns.Loot.Give(p.slot, p.player, p.hold) end
+            if not slotHolds(p.slot, p.item) then return end
+            local conflict = ns.Loot.ArmorConflict(p.item)
+            if not Armor.MayDistribute(conflict, p.player) then return tellSkipped(p.item, conflict) end
+            ns.Loot.Give(p.slot, p.player, p.hold)
         end)
     end
 end
@@ -156,7 +162,13 @@ local function build()
         end)
         r.me = W.Button(r, L.TO_ME, 40, function(self) -- REQ-LOOT-29
             local row = self.row
-            if row.slot and slotHolds(row.slot, row.item) then ns.Loot.Give(row.slot, Env.Me(), row.meHold) end
+            local slot, item, hold, me = row.slot, row.item, row.meHold, Env.Me()
+            local function go()
+                if slot and slotHolds(slot, item) then ns.Loot.Give(slot, me, hold) end
+            end
+            local conflict = ns.Loot.ArmorConflict(item)
+            if hold or not Armor.IsMismatch(conflict, me) then return go() end
+            W.Confirm(ns.UI.GiveQuestion(item, me, conflict, true), go) -- REQ-LOOT-57
         end)
         r.me:SetPoint("RIGHT", r.rolls, "LEFT", -4, 0)
         r.me:SetHeight(18)
@@ -174,6 +186,11 @@ local function build()
         r.status = W.Text(r, 11, "dim")
         r.status:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -6)
         r.status:SetWidth(WIDTH - 2 * PAD - 36 - 216) -- left of "DE", "Me", "Rolls" and "Details"
+        r.armor = W.Text(r, 11, "warn") -- REQ-LOOT-57: above the candidates, only with a conflict
+        r.armor:SetPoint("TOPLEFT", 36, -HEAD_H)
+        r.armor:SetWidth(WIDTH - 2 * PAD - 36)
+        r.armor:SetWordWrap(true)
+        r.armor:Hide()
         W.ItemHover(r) -- REQ-UI-20
         r.rolls.row, r.details.row = r, r
         r.lines = {}
@@ -269,7 +286,7 @@ function Panel.Refresh()
     local y, pretend, noML = -34, false, false
     local raid = S.activeRaid and S.raids[S.activeRaid]
     local ml, me = raid and raid.ml, Env.Me()
-    local plan = {}
+    local plan, skipped = {}, {}
     for i, r in ipairs(frame.rows) do
         local s = ns.Loot.slots[i]
         r:SetShown(s ~= nil)
@@ -282,12 +299,16 @@ function Panel.Refresh()
             local toDE
             r.expected, to, rolled, toDE = expected(d, ro, target, raid and raid.de)
             r.hold = held and not rolled and to == me -- a roll-off winner on the spot is a real receive
-            if to and s.slot and (target or toDE) then
-                plan[#plan + 1] = { slot = s.slot, item = s.item, player = to, hold = r.hold }
+            local conflict = ns.Loot.ArmorConflict(s.item)
+            local goes = to ~= nil and (target or toDE) and true or false -- "Distribute all" has a target for it
+            local leave = goes and not Armor.MayDistribute(conflict, to) -- REQ-LOOT-58
+            if goes and s.slot then
+                local list = leave and skipped or plan
+                list[#list + 1] = { slot = s.slot, item = s.item, player = to, hold = r.hold, conflict = conflict }
             end
             r.icon:SetItem(s.item)
             r.name:SetText(W.ItemLink(s.item))
-            r.status:SetText(statusText(d, ro, not rolled and target or nil, held)
+            r.status:SetText(statusText(d, ro, not rolled and not leave and target or nil, held)
                 .. (toDE and Theme.Color("warn", "  ·  → " .. L.DE_SHORT .. " " .. ns.UI.Name(raid.de)) or ""))
             -- REQ-LOOT-29: "Me" holds it, unless I am its only best-prio candidate or won its roll-off
             local _, unclear = LR.MLTarget(d, "later", me)
@@ -307,7 +328,15 @@ function Panel.Refresh()
             if s.simulated then pretend = true elseif not canML and #cands > 0 then noML = true end
             local shown = #cands > perItem and perItem - 1 or #cands
             local used = 0
+            local head = HEAD_H
+            r.armor:SetShown(conflict ~= nil)
+            if conflict then -- REQ-LOOT-57
+                r.armor:SetText(ns.UI.ArmorWarning(conflict) .. (leave and (". " .. L.ARMOR_LEFT) or ""))
+                head = head + math.max(14, r.armor:GetStringHeight() or 0) + 4
+            end
             for j, l in ipairs(r.lines) do
+                l:ClearAllPoints()
+                l:SetPoint("TOPLEFT", 36, -head - (j - 1) * LINE_H)
                 if j <= shown then
                     fillLine(l, cands[j], d, canGive)
                     used = j
@@ -321,16 +350,16 @@ function Panel.Refresh()
                     l:Hide()
                 end
             end
-            local h = HEAD_H + used * LINE_H
+            local h = head + used * LINE_H
             r:SetHeight(h)
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT", PAD, y)
             y = y - h - GAP
         end
     end
-    frame.plan = plan
+    frame.plan, frame.skipped = plan, skipped
     frame.distribute:SetShown(ml == "later")
-    frame.distribute:SetEnabled(#plan > 0 and canML and not pretend)
+    frame.distribute:SetEnabled(#plan + #skipped > 0 and canML and not pretend)
     local note = pretend and L.PANEL_PRETEND or (noML and L.ML_UNAVAILABLE) or ""
     frame.note:SetText(note)
     local noteH = note ~= "" and (frame.note:GetStringHeight() or 14) + 8 or 0
@@ -367,6 +396,8 @@ Env.On("TBD_LOOT", function()
 end)
 Env.On("TBD_ROLL", Panel.Refresh)
 Env.On("TBD_STATE", Panel.Refresh)
+Env.On("TBD_CLASSES", Panel.Refresh) -- a class or item type arrived (REQ-LOOT-57)
+Env.On("TBD_ITEM", Panel.Refresh)
 C_Timer.NewTicker(1, function() -- seconds left while a roll-off runs
     if ns.RollOff.current then Panel.Refresh() end
 end)

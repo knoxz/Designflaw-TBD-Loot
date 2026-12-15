@@ -2,7 +2,8 @@
 local _, ns = ...
 local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI
 
-local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "graceWeeks", "minWeeks", "minGuild", "minQuality", "rollSeconds" }
+local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "graceWeeks", "minWeeks", "minGuild", "minQuality", "rollSeconds",
+    "armorRule" }
 
 -- REQ-UI-22: every setting explains itself on hover --------------------------------------------
 local QUALITY_HEX = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000" }
@@ -16,6 +17,7 @@ end
 
 local function settingValue(key, v)
     if key == "minQuality" then return quality(v) end
+    if ns.Rules.SETTINGS[key].toggle then return v == 1 and L.ON or L.OFF end -- REQ-UI-24
     return tostring(v)
 end
 
@@ -35,10 +37,10 @@ local function settingTooltip(owner, key)
     local function line(left, right)
         GameTooltip:AddDoubleLine(left, right, text[1], text[2], text[3], value[1], value[2], value[3])
     end
-    line(L.SET_TIP_RANGE, ("%s – %s"):format(settingValue(key, s.min), settingValue(key, s.max)))
+    line(L.SET_TIP_RANGE, (s.toggle and "%s / %s" or "%s – %s"):format(settingValue(key, s.min), settingValue(key, s.max)))
     line(Store.TestMode() and L.SET_TIP_DEFAULT_TEST or L.SET_TIP_DEFAULT, settingValue(key, def))
     line(L.SET_TIP_CURRENT, settingValue(key, Q.Setting(Store.State(), key)))
-    GameTooltip:AddLine(L.SET_TIP_SYNCED, 0.6, 0.6, 0.7, true)
+    GameTooltip:AddLine(s.toggle and L.SET_TIP_SYNCED_CHECK or L.SET_TIP_SYNCED, 0.6, 0.6, 0.7, true)
     GameTooltip:Show()
 end
 
@@ -257,14 +259,23 @@ local function build(f)
     f.settings = {}
     for _, key in ipairs(SETTING_KEYS) do
         local label = W.Text(c, 12, "text"); at(label, 0, 5); label:SetText(L["SET_" .. key])
-        local edit = W.Edit(c, 60, ""); at(edit, 240)
-        local set = W.Button(c, L.SET, 70, function()
-            local v = tonumber(edit:GetText())
-            if v then Store.Author("SETTING", { key = key, value = v }) end
-        end); at(set, 308)
         local tip = function(self) settingTooltip(self, key) end
-        for _, w in ipairs({ labelHit(c, label), edit, set }) do hoverTip(w, tip) end
-        f.settings[key] = { edit = edit, set = set }
+        if ns.Rules.SETTINGS[key].toggle then -- REQ-UI-24
+            local check = W.Check(c, function(self)
+                Store.Author("SETTING", { key = key, value = Q.Setting(Store.State(), key) == 1 and 0 or 1 })
+                tip(self) -- the tooltip is open: show the new value
+            end); at(check, 240, 2)
+            for _, w in ipairs({ labelHit(c, label), check }) do hoverTip(w, tip) end
+            f.settings[key] = { check = check }
+        else
+            local edit = W.Edit(c, 60, ""); at(edit, 240)
+            local set = W.Button(c, L.SET, 70, function()
+                local v = tonumber(edit:GetText())
+                if v then Store.Author("SETTING", { key = key, value = v }) end
+            end); at(set, 308)
+            for _, w in ipairs({ labelHit(c, label), edit, set }) do hoverTip(w, tip) end
+            f.settings[key] = { edit = edit, set = set }
+        end
         y = y + 28
     end
     y = y + 10
@@ -375,8 +386,13 @@ local function refresh(f)
     f.startPhase:SetEnabled(staff and ready and not raid)
 
     for key, s in pairs(f.settings) do
-        if not s.edit:HasFocus() then s.edit:SetText(tostring(Q.Setting(S, key))) end
-        s.set:SetEnabled(staff and ready)
+        if s.check then
+            s.check:SetChecked(Q.Setting(S, key) == 1)
+            s.check:SetEnabled(staff and ready)
+        else
+            if not s.edit:HasFocus() then s.edit:SetText(tostring(Q.Setting(S, key))) end
+            s.set:SetEnabled(staff and ready)
+        end
     end
 
     -- REQ-SYNC-08, -17, -19: the same line as the footer with this client's count, then every online player's

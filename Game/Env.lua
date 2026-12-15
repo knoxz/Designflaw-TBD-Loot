@@ -261,6 +261,21 @@ function Env.ItemInfo(id)
     return name, link, quality, icon
 end
 
+-- REQ-PRIO-14: class ID, subclass ID and equip location of an item; nil while the client doesn't know them.
+-- Then the item is loaded and TBD_ITEM fires once, so windows can draw again.
+local GetItemInfoInstantAPI = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+local typeRequested = {}
+function Env.ItemType(id)
+    if not id or not GetItemInfoInstantAPI then return nil end
+    local itemID, _, _, equipLoc, _, classID, subclassID = GetItemInfoInstantAPI(id)
+    if itemID and classID then return classID, subclassID, equipLoc end
+    if not typeRequested[id] then
+        typeRequested[id] = true
+        Env.WithItem(id, function() C_Timer.After(0, function() Env.Fire("TBD_ITEM", id) end) end)
+    end
+    return nil
+end
+
 function Env.ItemIcon(id)
     if not id then return 134400 end
     local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
@@ -464,6 +479,7 @@ Env.PROBE = {
     "C_Container.GetContainerItemInfo", "C_Container.GetContainerNumSlots", "GetCursorInfo", "ClearCursor", "TradeFrame",
     "LOOT_ROLL_ALL_PASSED", -- REQ-LOOT-55
     "C_PartyInfo.SetLootMethod", "SetLootMethod", "UnitIsGroupLeader", -- REQ-LOOT-56
+    "C_Item.GetItemInfoInstant", "GetItemInfoInstant", -- REQ-PRIO-14
 }
 
 function Env.ProbeAPI()

@@ -13,6 +13,7 @@ Rules.SETTINGS = {
     minGuild     = { default = 15, min = 1, max = 40 },
     minQuality   = { default = 3,  min = 0, max = 5 },
     rollSeconds  = { default = 30, min = 10, max = 120 }, -- REQ-LOOT-14
+    armorRule    = { default = 0,  min = 0, max = 1, toggle = true }, -- REQ-PRIO-15; toggle: a checkbox (REQ-UI-24)
 }
 
 function Rules.ValidSetting(key, value)

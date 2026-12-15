@@ -360,6 +360,7 @@ Env.On("TBD_STATE", UI.Refresh)
 Env.On("TBD_SYNC", UI.Refresh)
 Env.On("TBD_LOOT", UI.Refresh)
 Env.On("TBD_CLASSES", UI.Refresh)
+Env.On("TBD_ITEM", UI.Refresh) -- an item type arrived (REQ-LOOT-57, REQ-UI-25)
 -- players who log off drop out of the sync line without any message: redraw it now and then
 C_Timer.NewTicker(30, function() if frame and frame:IsShown() then refreshStatus() end end)
 
@@ -480,6 +481,41 @@ function UI.PrioTooltip(owner, info)
     line(Theme.Color("title", L.COL_PRIO), Theme.Color("title", info.base or info.prio))
     GameTooltip:AddLine(L.TIP_LOWEST, 0.6, 0.6, 0.7, true)
     GameTooltip:Show()
+end
+
+-- Armor class rule (REQ-LOOT-57, REQ-UI-25). conflict: Loot.ArmorConflict ------------------
+
+local function armorNames(list, plain)
+    local out = {}
+    for i, c in ipairs(list) do
+        out[i] = L.ARMOR_WHO:format(plain and c.player or UI.Name(c.player), L["ARMOR_" .. c.armor], c.prio)
+    end
+    return table.concat(out, ", ")
+end
+
+-- The matching candidates: "Anna (cloth, prio 2), ..."; plain: without colour codes, for chat.
+function UI.ArmorFirst(conflict, plain) return armorNames(conflict.match, plain) end
+
+function UI.ArmorWarning(conflict)
+    return (#conflict.match == 1 and L.ARMOR_WARN or L.ARMOR_WARN_N):format(UI.ArmorFirst(conflict), armorNames(conflict.other))
+end
+
+-- One candidate's armor class with an icon and words; nil without a conflict or for an unknown class.
+function UI.ArmorMark(conflict, player)
+    local fits = conflict and conflict.fit[player]
+    if fits == nil then return nil end
+    local armor = L["ARMOR_" .. ns.Armor.OfClass(Env.ClassOf(player))]
+    if fits then return "|TInterface\\RaidFrame\\ReadyCheck-Ready:10|t " .. Theme.Color("good", L.ARMOR_FITS:format(armor)) end
+    return "|TInterface\\RaidFrame\\ReadyCheck-NotReady:10|t " .. Theme.Color("warn", L.ARMOR_FITS_NOT:format(armor))
+end
+
+-- The question before giving an item. picked: the addon chose this player (or nothing says otherwise).
+function UI.GiveQuestion(item, player, conflict, picked)
+    local text = (picked and L.CONFIRM_GIVE_PLAIN or L.CONFIRM_GIVE):format(W.ItemLink(item), UI.Name(player))
+    if ns.Armor.IsMismatch(conflict, player) then
+        text = text .. "\n\n" .. Theme.Color("warn", L.ARMOR_FIRST:format(UI.ArmorFirst(conflict)))
+    end
+    return text
 end
 
 -- While the notice covers a page, the page's own frames and regions are hidden so nothing behind it shows

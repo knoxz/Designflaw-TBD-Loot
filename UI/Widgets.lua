@@ -96,6 +96,45 @@ function W.Button(parent, label, width, onClick, style)
 end
 
 ------------------------------------------------------------------------
+-- Checkbox (REQ-UI-24): a flat box with a check mark. A click only calls onClick; the owner sets the mark with
+-- :SetChecked from the saved state, so the box never shows a value that was not recorded.
+------------------------------------------------------------------------
+local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
+
+function W.Check(parent, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(20, 20)
+    b.bg = W.Fill(b, "field")
+    b.border = W.Border(b, "border")
+    b.mark = b:CreateTexture(nil, "OVERLAY")
+    b.mark:SetPoint("TOPLEFT", 2, -2)
+    b.mark:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.mark:SetTexture(CHECK)
+    b.mark:Hide()
+    b:SetScript("OnEnter", function(self)
+        if not self:IsEnabled() then return end
+        Theme.Paint(self.bg, "fieldHover")
+        self.border:SetColor("accent")
+    end)
+    b:SetScript("OnLeave", function(self)
+        Theme.Paint(self.bg, "field")
+        self.border:SetColor("border")
+    end)
+    b:SetScript("OnClick", function(self)
+        PlaySound(SOUNDKIT and SOUNDKIT.U_CHAT_SCROLL_BUTTON or 1115)
+        if onClick then onClick(self) end
+    end)
+    hooksecurefunc(b, "SetEnabled", function(self, enabled)
+        self:SetAlpha(enabled and 1 or 0.4)
+    end)
+    function b:SetChecked(on)
+        self.checked = on and true or false
+        self.mark:SetShown(self.checked)
+    end
+    return b
+end
+
+------------------------------------------------------------------------
 -- Edit box with placeholder; shift-clicked item links go into the focused one.
 ------------------------------------------------------------------------
 local focused
@@ -405,7 +444,6 @@ end
 
 -- Icon with tooltip; :SetItem(id, mark). mark: true = received BiS item (green check badge and
 -- ring), false = open BiS item (plain), "selected" = picked item (accent ring), nil = plain (REQ-UI-16).
-local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
 function W.ItemIconButton(parent, size)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(size, size)
@@ -578,6 +616,7 @@ function W.Confirm(text, onYes, input, suggest)
     dialog.edit:SetShown(input ~= nil)
     dialog.edit:SetText(type(input) == "string" and input or "")
     if suggest then W.Suggest(dialog.edit, suggest) else dialog.edit.suggest = nil end
-    dialog:SetHeight(input and 170 or 140)
+    -- taller for a long question, e.g. one that names players (REQ-LOOT-57)
+    dialog:SetHeight(math.max(input and 170 or 140, (dialog.text:GetStringHeight() or 0) + (input and 100 or 70)))
     dialog:Show()
 end

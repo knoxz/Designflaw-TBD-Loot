@@ -113,10 +113,17 @@ G.RAID_CLASS_COLORS = {
 -- C_Item links without colour codes.
 G.GetItemInfo, G.GetItemIcon, G.GetLootMethod = nil, nil, nil
 local itemQuality = {} -- item id -> quality; everything else is epic
+local itemType = {} -- item id -> { classID, subclassID, equipLoc }, false = not known yet; everything else is a dagger
 G.C_Item = {
     GetItemInfo = function(id) return "Item " .. id, "|Hitem:" .. id .. "::::::::27:1482:::::::::|h[Item " .. id .. "]|h", 4 end,
     GetItemIconByID = function() return 134400 end,
     GetItemQualityByID = function(id) return itemQuality[id] or 4 end,
+    GetItemInfoInstant = function(id)
+        local t = itemType[id]
+        if t == false then return nil end
+        t = t or { 2, 15, "INVTYPE_WEAPON" }
+        return id, "Type", "Subtype", t[3], 134400, t[1], t[2]
+    end,
 }
 G.C_PartyInfo = { GetLootMethod = function() return 3 end }
 G.Enum = { LootMethod = { Masterlooter = 2 } }
@@ -584,7 +591,8 @@ do
     local mf = ns.UI.pages.raid.frame
     for key in pairs(ns.Rules.SETTINGS) do
         assert(ns.L["SET_TIP_" .. key] ~= "SET_TIP_" .. key, "setting tip text: " .. key)
-        mf.settings[key].edit.scripts.OnEnter(mf.settings[key].edit)
+        local w = mf.settings[key].edit or mf.settings[key].check
+        w.scripts.OnEnter(w)
         assert(tip[1] == ns.L["SET_" .. key] and tip[2] == ns.L["SET_TIP_" .. key], "setting tooltip: " .. key)
     end
     mf.settings.minQuality.set.scripts.OnEnter(mf.settings.minQuality.set)
@@ -947,6 +955,171 @@ do
     G.TBDLootDB.ui.deName = nil
 end
 ns.Raid.Close()
+
+-- armor class rule (REQ-LOOT-57, -58, REQ-UI-24, -25): me = mage, Bert = warrior, 31001 = a cloth robe on both lists
+do
+    local L, me = ns.L, ns.Env.Me()
+    local function plain(text) return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+    G.SlashCmdList.TBDLOOT("test reset")
+    assert(ns.Store.CreateRoster())
+    assert(ns.Store.Author("MEMBER_ADD", { players = { me, B } }))
+    assert(ns.Store.Author("SETTING", { key = "bisSize", value = 20 }))
+    itemType[31001], itemType[31002] = { 4, 1, "INVTYPE_ROBE" }, { 4, 1, "INVTYPE_CLOAK" }
+    itemType[31004] = { 4, 4, "INVTYPE_CHEST" } -- plate: Bert matches, I don't
+    for _, item in ipairs({ 31001, 31002, 31003, 31004, 31009 }) do assert(ns.Store.Author("BIS_ADD", { item = item })) end
+    local tlog = ns.Log.New({ events = {}, forks = {}, tampered = {} })
+    for _, ev in ipairs(ns.Store.Log():Sorted()) do tlog:Add(ev) end
+    local evs = {}
+    for _, item in ipairs({ 31001, 31002, 31003, 31004 }) do evs[#evs + 1] = tlog:Create(B, "BIS_ADD", { item = item }, ns.Env.Now()) end
+    assert(ns.Store.Ingest(evs).new == 4)
+
+    local realGroup = ns.Env.GroupMembers
+    ns.Env.GroupMembers = function()
+        return { { unit = "party1", name = B, guild = "TBD" }, { unit = "player", name = me, guild = "TBD" } }
+    end
+    G.TBDLootDB.ui.mlMode = "later"
+    ns.Raid.Start()
+    local AS = ns.Store.State()
+    ns.Store.Author("LOOT_RECEIVE", { raid = AS.activeRaid, item = 31009, player = me, seq = 1 }) -- me: prio 2
+    local p = ns.Prio.ForItem(ns.Store.State(), 31001, { me, B }, ns.Env.Now())
+    assert(p.candidates[1].player == B and p.candidates[1].prio == 1 and p.candidates[2].prio == 2, "Bert 1, me 2")
+
+    local given = {}
+    G.GiveMasterLoot = function(slot, ci) given[#given + 1] = slot .. ":" .. ci end
+    G.GetMasterLootCandidate = function(_, ci) return ({ me, B })[ci] end
+    G.C_PartyInfo.GetLootMethod = function() return 2 end
+    local oldSlotLink = G.GetLootSlotLink
+    G.GetLootSlotLink = function(slot) return ns.Loot.slots[slot] and ns.Loot.slots[slot].link end
+    local function open(...)
+        wipe(ns.Loot.slots)
+        for i, item in ipairs({ ... }) do
+            ns.Loot.slots[i] = { slot = i, item = item, link = "|cffa335ee|Hitem:" .. item .. "::::|h[X]|h|r" }
+        end
+        ns.Env.Fire("TBD_LOOT")
+        return G.TBDLootLootPanel
+    end
+    local function answer(b) click(b); assert(not G.TBDLootConfirm.shown, "dialog closed") end
+
+    -- rule off: nothing shows, Give and Distribute all work as before
+    G.TBDLootConfirm:Hide()
+    local panel = open(31001, 31002, 31003)
+    local robe = panel.rows[1]
+    assert(not robe.armor.shown and robe.status.text:find(B, 1, true), "off: no warning, target named: " .. robe.status.text)
+    click(robe.lines[1].give)
+    assert(given[1] == "1:2" and not G.TBDLootConfirm.shown, "off: Give to Bert asks nothing")
+    ns.LootTab.Show(31001, 1)
+    assert(not lt.armor.shown and lt.list.rows[1].armor.text == "", "off: Loot tab unchanged")
+
+    -- the checkbox: off, tooltip, click on
+    ns.UI.Show("raid")
+    local box = mf.settings.armorRule.check
+    assert(box and box.enabled and not box.checked and not box.mark.shown, "checkbox off")
+    box.scripts.OnEnter(box)
+    local all = table.concat(tip, " / ")
+    assert(all:find(L.SET_TIP_CURRENT .. " | " .. L.OFF, 1, true) and all:find(L.OFF .. " / " .. L.ON, 1, true)
+        and all:find(L.SET_TIP_SYNCED_CHECK, 1, true), "checkbox tooltip says on/off: " .. all)
+    assert(L.SET_TIP_armorRule:find(L.MODE_GATE, 1, true), "tooltip names the prio gate limit")
+    click(box)
+    assert(Q.Setting(ns.Store.State(), "armorRule") == 1, "SETTING recorded")
+    assert(table.concat(tip, " / "):find(L.SET_TIP_CURRENT .. " | " .. L.ON, 1, true), "open tooltip follows")
+    ns.UI.Refresh()
+    assert(box.checked and box.mark.shown, "checkbox on")
+
+    -- the panel warns on the robe, not on the cloak or the dagger
+    panel = open(31001, 31002, 31003)
+    local warning = L.ARMOR_WARN:format(
+        L.ARMOR_WHO:format(ns.UI.Name(me), L.ARMOR_1, 2), L.ARMOR_WHO:format(ns.UI.Name(B), L.ARMOR_4, 1))
+    assert(ns.Env.ClassOf(B) == nil and not robe.armor.shown, "Bert's class unknown: nothing guessed")
+    ns.Env.LearnClass(B, "WARRIOR")
+    ns.Env.Fire("TBD_CLASSES")
+    assert(robe.armor.shown and robe.armor.text:find(warning, 1, true), "warning once the class is known: " .. robe.armor.text)
+    assert(robe.armor.text:find(L.ARMOR_LEFT, 1, true) and not robe.status.text:find(B, 1, true), "says it stays in the window")
+    assert(not panel.rows[2].armor.shown and not panel.rows[3].armor.shown, "cloak and dagger exempt")
+    assert(robe.lines[1].cand.player == B and robe.lines[2].cand.player == me, "candidate order unchanged")
+
+    -- Distribute all hands out the rest, leaves the robe and says why; also when only such items are left
+    given, printed = {}, {}
+    click(panel.distribute)
+    assert(table.concat(given, ",") == "2:2,3:2", "robe skipped: " .. table.concat(given, ","))
+    local why = L.ARMOR_SKIPPED:format(ns.W.ItemLink(31001), L.ARMOR_WHO:format(me, L.ARMOR_1, 2))
+    assert(#printed == 1 and printed[1]:find(why, 1, true), "told why: " .. tostring(printed[1]))
+    panel = open(31001)
+    given, printed = {}, {}
+    assert(panel.distribute.enabled, "still clickable")
+    click(panel.distribute)
+    assert(#given == 0 and #printed == 1, "nothing given, told again")
+
+    -- Give in the panel: the warrior after a question that names me; cancel gives nothing
+    click(robe.lines[1].give)
+    assert(#given == 0 and G.TBDLootConfirm.shown and plain(G.TBDLootConfirm.text.text):find(L.ARMOR_WHO:format(me, L.ARMOR_1, 2), 1, true),
+        "asks first: " .. G.TBDLootConfirm.text.text)
+    answer(G.TBDLootConfirm.no)
+    assert(#given == 0, "cancelled")
+    click(robe.lines[1].give); answer(G.TBDLootConfirm.yes)
+    assert(given[1] == "1:2", "given after the question")
+    click(robe.lines[2].give) -- me: matching, only the usual "picked someone else"
+    assert(G.TBDLootConfirm.shown and G.TBDLootConfirm.text.text == L.CONFIRM_GIVE:format(ns.W.ItemLink(31001), ns.UI.Name(me)),
+        "no armor line for a matching candidate")
+    answer(G.TBDLootConfirm.no)
+
+    -- a target that matches is handed out; "Me" asks when the item is not held and my class doesn't match
+    panel = open(31004)
+    given, printed = {}, {}
+    assert(robe.armor.shown and not robe.armor.text:find(L.ARMOR_LEFT, 1, true), "plate: warned, not left behind")
+    click(robe.me)
+    assert(#given == 0 and G.TBDLootConfirm.shown and plain(G.TBDLootConfirm.text.text):find(L.ARMOR_WHO:format(B, L.ARMOR_4, 1), 1, true),
+        "Me asks and names Bert")
+    answer(G.TBDLootConfirm.no)
+    click(panel.distribute)
+    assert(table.concat(given, ",") == "1:2" and #printed == 0, "matching target handed out")
+    open(31001)
+
+    -- Loot tab: warning, a mark in words per candidate, Give asks
+    ns.LootTab.Show(31001, 1)
+    local r1, r2 = lt.list.rows[1], lt.list.rows[2]
+    assert(lt.armor.shown and lt.armor.text == warning, "Loot tab warning: " .. lt.armor.text)
+    assert(r1.info.player == B and r1.armor.text:find(L.ARMOR_FITS_NOT:format(L.ARMOR_4), 1, true), "warrior marked: " .. r1.armor.text)
+    assert(r2.info.player == me and r2.armor.text:find(L.ARMOR_FITS:format(L.ARMOR_1), 1, true), "mage marked: " .. r2.armor.text)
+    given = {}
+    click(r1.give)
+    assert(#given == 0 and G.TBDLootConfirm.shown, "Loot tab Give asks")
+    answer(G.TBDLootConfirm.yes)
+    assert(given[1] == "1:2", "given from the Loot tab")
+    click(r2.give)
+    assert(given[2] == "1:1" and not G.TBDLootConfirm.shown, "matching: no question")
+    ns.LootTab.Show(31002, 2)
+    assert(not lt.armor.shown and r1.armor.text == "", "cloak: no warning")
+
+    -- an item type that arrives late: the client is asked once, then both windows draw again
+    itemType[31001] = false
+    local later, realAfter = {}, G.C_Timer.After
+    G.C_Timer.After = function(_, fn) later[#later + 1] = fn end
+    ns.LootTab.Show(31001, 1)
+    ns.Env.Fire("TBD_LOOT")
+    assert(not lt.armor.shown and not robe.armor.shown and #later == 1, "unknown item type: no warning, one request")
+    itemType[31001] = { 4, 1, "INVTYPE_ROBE" }
+    G.C_Timer.After = realAfter
+    later[1]()
+    assert(lt.armor.shown and robe.armor.shown, "warning once the item type is known")
+
+    -- a pretend loot window shows the warning too (/tbd test loot)
+    G.SlashCmdList.TBDLOOT("test loot 31001")
+    assert(robe.armor.shown and robe.armor.text:find(warning, 1, true) and not robe.lines[1].give.enabled, "pretend window")
+    G.SlashCmdList.TBDLOOT("test loot")
+
+    -- off again
+    ns.UI.Show("raid"); click(box)
+    assert(Q.Setting(ns.Store.State(), "armorRule") == 0, "switched off")
+    open(31001)
+    assert(not robe.armor.shown, "off: no warning")
+    wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
+
+    ns.Raid.Close()
+    ns.Env.GroupMembers = realGroup
+    G.GiveMasterLoot, G.GetMasterLootCandidate, G.GetLootSlotLink = nil, nil, oldSlotLink
+    G.C_PartyInfo.GetLootMethod = function() return 3 end
+    G.TBDLootDB.ui.mlMode = "spot"
+end
 G.SlashCmdList.TBDLOOT("test reset")
 assert(ns.Store.Log():Count() == 0, "test log emptied")
 G.SlashCmdList.TBDLOOT("test")

@@ -25,6 +25,7 @@ Core\Log.lua
 Core\Replay.lua
 Core\Query.lua
 Core\Prio.lua
+Core\Armor.lua
 Core\LootRules.lua
 Core\SyncLogic.lua
 Core\Pattern.lua
@@ -40,6 +41,7 @@ tests\test_bis.lua
 tests\test_raid.lua
 tests\test_items.lua
 tests\test_prio.lua
+tests\test_armor.lua
 tests\test_sync.lua
 tests\test_locale.lua
 tests\test_pattern.lua

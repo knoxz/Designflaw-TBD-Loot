@@ -134,6 +134,20 @@ function Loot.Present()
     return Loot.lastPresent
 end
 
+-- REQ-PRIO-15: the armor class conflict for an item among the players present, or nil (Core/Armor.lua).
+function Loot.ArmorConflict(item)
+    local armor = ns.Armor.OfItem(Env.ItemType(item))
+    return ns.Armor.ForItem(Store.State(), item, Loot.Present(), Env.Now(), armor, Env.ClassOf)
+end
+
+-- Is the slot still in the loot window with the same item? (a confirm dialog can outlive it)
+function Loot.SlotHolds(slot, item)
+    for _, s in ipairs(Loot.slots) do
+        if s.slot == slot and s.item == item then return true end
+    end
+    return false
+end
+
 -- REQ-TEST-06: a pretend loot window for the loot panel (no slot, so nothing can be given).
 function Loot.Simulate(items)
     if not Store.TestMode() then return false, "TEST_ONLY" end
