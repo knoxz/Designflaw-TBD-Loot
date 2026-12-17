@@ -32,6 +32,13 @@ local function describe(ev)
         return (item and W.ItemLink(item) or d.key) .. " -> " .. (d.player and UI.Name(d.player) or L.NOBODY)
     end
     if k == "DISENCHANT" then return W.ItemLink(d.item) .. " -> " .. UI.Name(d.player) end
+    if k == "ROLL_RESULT" and type(d.rolls) == "table" then
+        return UI.ItemCount(d.item, d.count) .. " -> " .. UI.Names(d.winners or { d.winner })
+    end
+    if k == "ROLL_WINNERS" and type(d.winners) == "table" then
+        local r = ns.Query.FindRoll(Store.State(), d.raid, d.roll)
+        return (r and W.ItemLink(r.item) or tostring(d.roll)) .. " -> " .. (#d.winners > 0 and UI.Names(d.winners) or L.NOBODY)
+    end
     if k == "LOOT_HOLD" and type(d.key) == "string" then
         local item = tonumber(d.key:match("|(%d+)|"))
         return item and W.ItemLink(item) or d.key

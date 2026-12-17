@@ -60,6 +60,18 @@ function Armor.IsMismatch(conflict, player)
     return conflict ~= nil and conflict.fit[player] == false
 end
 
+-- REQ-LOOT-69: enough copies for both sides: every matching candidate gets one, and a non-matching one too.
+-- gets: function(player) -> bool.
+function Armor.Settled(conflict, gets)
+    for _, c in ipairs(conflict.match) do
+        if not gets(c.player) then return false end
+    end
+    for _, c in ipairs(conflict.other) do
+        if gets(c.player) then return true end
+    end
+    return false
+end
+
 -- REQ-LOOT-58: may "Distribute all" hand the item to this player without the officer?
 function Armor.MayDistribute(conflict, player)
     return conflict == nil or conflict.fit[player] == true

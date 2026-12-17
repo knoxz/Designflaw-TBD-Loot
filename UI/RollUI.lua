@@ -79,16 +79,18 @@ function RollUI.ShowRequest(r)
     end
     place(popup, "rollPopup", { "CENTER", UIParent, "CENTER", 0, 180 })
     popup.icon:SetItem(r.item)
-    popup.title:SetText(W.ItemLink(r.item))
+    popup.title:SetText(ns.UI.ItemCount(r.item, r.n))
+    local top = r.n > 1 and (" " .. L.RO_TOP_N:format(r.n, r.n)) or "" -- REQ-LOOT-61
     if r.kind == "prio" then
-        popup.status:SetText(L.RO_YOUR_TURN:format(ns.UI.Names(r.allowed)))
+        popup.status:SetText(L.RO_YOUR_TURN:format(ns.UI.Names(r.allowed)) .. top)
         popup.ms:SetLabel(L.RO_BTN_ROLL)
         popup.os:Hide()
     else
-        popup.status:SetText(L.RO_FREE_STATUS)
+        popup.status:SetText(L.RO_FREE_STATUS .. top)
         popup.ms:SetLabel(L.RO_BTN_MS)
         popup.os:Show()
     end
+    popup:SetHeight(60 + math.max(36, (popup.status:GetStringHeight() or 0) + 22)) -- a long text needs more room
     timerBar(popup, r.until_, r.secs)
     popup:Show()
     if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end

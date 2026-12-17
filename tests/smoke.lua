@@ -954,7 +954,209 @@ do
     G.TBDLootDB.ui.mlMode = "spot"
     G.TBDLootDB.ui.deName = nil
 end
-ns.Raid.Close()
+
+-- several copies of one item and changing the winner (REQ-LOOT-60..68), in every way an officer hands out loot
+do
+    local L, me, C = ns.L, ns.Env.Me(), "Carl Gamma"
+    local O = ns.RollOff
+    local function state() return ns.Store.State() end
+    local function raid() return state().raids[state().activeRaid] end
+    local function lastRoll() return raid().rolls[#raid().rolls] end
+    local realGroup, realUnit = ns.Env.GroupMembers, ns.Env.UnitCanonical
+    ns.Env.GroupMembers = function()
+        return { { unit = "party1", name = B, guild = "TBD" }, { unit = "party2", name = C, guild = "TBD" },
+            { unit = "player", name = me, guild = "TBD" } }
+    end
+    local given = {}
+    G.GiveMasterLoot = function(slot, ci) given[#given + 1] = slot .. ":" .. ci end
+    G.GetMasterLootCandidate = function(_, ci) return ({ me, B, C })[ci] end
+    G.C_PartyInfo.GetLootMethod = function() return 2 end
+    local oldSlotLink = G.GetLootSlotLink
+    local function lnk(item) return "|cffa335ee|Hitem:" .. item .. "::::|h[Twin]|h|r" end
+    G.GetLootSlotLink = function(slot)
+        for _, s in ipairs(ns.Loot.slots) do if s.slot == slot then return s.link end end
+    end
+    local function open(...)
+        wipe(ns.Loot.slots); wipe(ns.Loot.given)
+        for i, item in ipairs({ ... }) do ns.Loot.slots[i] = { slot = i, item = item, link = lnk(item) } end
+        ns.Env.Fire("TBD_LOOT")
+        return G.TBDLootLootPanel
+    end
+    local function taken(slot, player, item) -- the slot clears and the loot message arrives
+        for i, s in ipairs(ns.Loot.slots) do if s.slot == slot then table.remove(ns.Loot.slots, i) break end end
+        if player == me then fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: " .. lnk(item) .. ".")
+        else fire("CHAT_MSG_LOOT", player .. " bekommt Beute: " .. lnk(item) .. ".") end
+        ns.Env.Fire("TBD_LOOT")
+    end
+    local function lineOf(row, player)
+        for _, l in ipairs(row.lines) do if l.shown and l.cand and l.cand.player == player then return l end end
+    end
+    local function yes() click(G.TBDLootConfirm.yes) end
+    local function roll(...)
+        for _, e in ipairs({ ... }) do
+            fire("CHAT_MSG_SYSTEM", ("%s würfelt. Ergebnis: %d (1-100)"):format(e[1], e[2]))
+        end
+        O.Finish()
+    end
+
+    -- roll on the spot: one block "2x", one roll-off, the two highest rolls win
+    ns.Store.Author("RAID_MODE", { raid = state().activeRaid, mode = "gate", lead = me, ml = "spot", de = false })
+    local panel = open(32001, 32002, 32001)
+    local row = panel.rows[1]
+    assert(row.shown and panel.rows[2].shown and not panel.rows[3].shown, "equal items share a block")
+    assert(row.name.text:find("2x ", 1, true) and not panel.rows[2].name.text:find("2x", 1, true), "count in the name: " .. row.name.text)
+    printed = {}
+    click(row.rolls)
+    assert(O.current and O.current.count == 2, "one roll-off for both")
+    assert(table.concat(printed, "\n"):find(L.RO_TOP_N:format(2, 2), 1, true), "chat says two win")
+    assert(G.TBDLootRollPopup.title.text:find("2x ", 1, true) and G.TBDLootRollPopup.status.text:find(L.RO_TOP_N:format(2, 2), 1, true), "popup")
+    roll({ B, 90 }, { C, 80 }, { me, 70 })
+    assert(lastRoll().winners[1] == B and lastRoll().winners[2] == C and lastRoll().count == 2, "both winners recorded")
+    assert(table.concat(printed, "\n"):find(B .. " (90), " .. C .. " (80)", 1, true), "both announced")
+    assert(lineOf(row, B).give.style == "primary" and lineOf(row, C).give.style == "primary" and lineOf(row, me).give.style ~= "primary", "both highlighted")
+    -- C doesn't want it: "×" moves me up
+    assert(lineOf(row, C).win.shown and lineOf(row, C).win.text.text == "×" and lineOf(row, me).win.text.text == "+", "strike / make winner")
+    G.TBDLootConfirm:Hide()
+    click(lineOf(row, C).win)
+    assert(G.TBDLootConfirm.shown and G.TBDLootConfirm.text.text == L.CONFIRM_STRIKE_NEXT:format(ns.UI.Name(C), ns.W.ItemLink(32001), ns.UI.Name(me)),
+        "asks and names the next: " .. G.TBDLootConfirm.text.text)
+    yes()
+    assert(lastRoll().winners[2] == me and lastRoll().out[1] == C, "next highest roll moved up")
+    assert(lineOf(row, C).roll.text:find(L.RO_OUT, 1, true), "struck player marked")
+    -- "+" on C again: replaces the last winner
+    click(lineOf(row, C).win); yes()
+    assert(lastRoll().winners[1] == B and lastRoll().winners[2] == C and #lastRoll().out == 0, "picked")
+    -- give both: each from its own slot
+    given = {}
+    click(lineOf(row, B).give); click(lineOf(row, C).give)
+    assert(table.concat(given, ",") == "1:2,3:3", "two slots: " .. table.concat(given, ","))
+    taken(1, B, 32001)
+    for _, r in ipairs(panel.rows) do if r.shown and r.item == 32001 then row = r end end -- blocks move up
+    assert(row.name.text:find("Item", 1, true) and not row.name.text:find("2x", 1, true), "one copy left")
+    assert(row.expected[C] and not row.expected[B], "only C is still waiting")
+    -- giving the last copy to a non-winner changes the winner
+    G.TBDLootConfirm:Hide()
+    click(lineOf(row, me).give)
+    assert(G.TBDLootConfirm.shown, "not a winner: asks")
+    yes()
+    assert(lastRoll().winners[1] == B and lastRoll().winners[2] == me, "winner follows the gift")
+    taken(3, me, 32001)
+    assert(not O.For(32001), "all handed out: nothing open")
+    assert(O.Plan(32001).free == 1, "the next drop starts over")
+
+    -- a tie for the second copy: the re-roll keeps the first winner
+    open(32003, 32003)
+    O.Request(32003)
+    roll({ B, 90 }, { C, 50 }, { me, 50 })
+    assert(O.For(32003).result.tie and O.For(32003).result.winners[1] == B and panel.rows[1].status.text:find(L.TIE, 1, true), "tie shown")
+    ns.LootTab.Show(32003, 1)
+    assert(lt.reroll.shown and not lt.request.shown, "re-roll offered")
+    click(lt.reroll)
+    assert(O.current and #O.current.allowed == 2 and O.current.sure[1] == B, "only the tied players roll")
+    roll({ C, 10 }, { me, 20 })
+    assert(lastRoll().winners[1] == B and lastRoll().winners[2] == me and raid().rolls[#raid().rolls - 1].replacedBy, "re-roll result")
+    ns.LootTab.Show(32003, 1)
+    assert(lt.title.text:find("2x ", 1, true) and lt.slots[1].count.text == "2x", "count in the Loot tab")
+
+    -- hold and roll later: both copies held, one roll-off, two trades
+    ns.Store.Author("RAID_MODE", { raid = state().activeRaid, mode = "gate", lead = me, ml = "later" })
+    panel = open(32004, 32004)
+    given = {}
+    click(panel.distribute)
+    assert(table.concat(given, ",") == "1:1,2:1", "both to me: " .. table.concat(given, ","))
+    taken(1, me, 32004); taken(2, me, 32004)
+    assert(#Q.Held(state(), me) == 2, "both copies held: " .. #Q.Held(state(), me)) -- REQ-LOOT-68
+    ns.UI.Show("loot")
+    local strip
+    for _, b in ipairs(lt.slots) do if b.shown and b.item == 32004 then assert(not strip, "one icon"); strip = b end end
+    assert(strip and strip.count.text == "2x", "strip count")
+    click(strip); ns.UI.Refresh()
+    click(lt.request)
+    assert(O.current.count == 2, "one roll-off for both held copies")
+    roll({ B, 90 }, { C, 80 }, { me, 70 })
+    ns.UI.Refresh()
+    assert(#Q.Owed(state(), me) == 2, "owed to both winners")
+    local function tabRow(player)
+        for _, r in ipairs(lt.list.rows) do if r.shown and r.info and r.info.player == player then return r end end
+    end
+    assert(tabRow(C).give.shown and tabRow(C).give.text.text == L.TRADE and not tabRow(me).give.shown, "Trade on each winner's line")
+    local initiated
+    G.InitiateTrade = function(unit) initiated = unit end
+    click(tabRow(C).give)
+    assert(initiated == "party2", "trade with the second winner")
+    G.TBDLootConfirm:Hide()
+    click(tabRow(B).win); yes() -- B was trolling
+    ns.UI.Refresh()
+    assert(#Q.OwedTo(state(), me, B) == 0 and #Q.OwedTo(state(), me, C) == 1 and lastRoll().winners[2] == me, "owed follows the change")
+    ns.Store.Author("TRADE", { p1 = C, p2 = me, i1 = {}, i2 = { 32004 } })
+    ns.UI.Refresh()
+    assert(lt.keep.shown, "I won the other one")
+    click(lt.keep); yes()
+    assert(#Q.Held(state(), me) == 0 and not O.For(32004), "everything settled")
+
+    -- officer collects: two copies, two best-prio players: no roll, still tradeable
+    ns.Store.Author("RAID_MODE", { raid = state().activeRaid, mode = "collect", lead = me, ml = "spot" })
+    wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
+    fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: " .. lnk(32005) .. ".")
+    fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: " .. lnk(32005) .. ".")
+    local realPrio = ns.Prio.ForItem
+    ns.Prio.ForItem = function(S, item, present, t)
+        if item ~= 32005 then return realPrio(S, item, present, t) end
+        local cands, names = {}, {}
+        for _, p in ipairs(present) do
+            if p ~= me then
+                names[#names + 1] = p
+                cands[#cands + 1] = { player = p, prio = 1, tier = 1, pct = 0, att = 0, total = 0, received = 0, penalty = 0 }
+            end
+        end
+        return { item = item, candidates = cands, groups = { { prio = 1, players = names } }, roll = #cands == 0 }
+    end
+    ns.UI.Show("loot")
+    for _, b in ipairs(lt.slots) do if b.shown and b.item == 32005 then click(b) end end
+    ns.UI.Refresh()
+    assert(lt.request.shown and lt.request.enabled and lt.request.text.text == L.RO_AWARD, "assign without a roll: " .. lt.request.text.text)
+    click(lt.request)
+    assert(not O.current and #Q.Owed(state(), me) == 2, "both owed without a roll")
+    ns.Prio.ForItem = realPrio
+
+    -- disenchanter: two copies, one roll: the other copy goes to them
+    ns.Store.Author("RAID_MODE", { raid = state().activeRaid, mode = "gate", lead = me, ml = "spot", de = C })
+    open(32006, 32006)
+    O.Request(32006)
+    roll({ B, 40 })
+    assert(#Q.OpenDisenchants(state(), state().activeRaid, 32006) == 1, "the rest to the disenchanter")
+    assert(panel.rows[1].expected[B] and panel.rows[1].expected[C] and panel.rows[1].de.style == "primary", "both copies have a target")
+    G.TBDLootConfirm:Hide()
+    given = {}
+    click(panel.rows[1].de); yes()
+    assert(given[1] == "1:3" and lastRoll().winners[1] == B, "DE doesn't cost the winner their copy")
+    assert(#Q.OpenDisenchants(state(), state().activeRaid, 32006) == 1, "no second decision")
+
+    -- Raids tab: change the winner there, also to someone who didn't roll
+    wipe(ns.Loot.slots); ns.Env.Fire("TBD_LOOT")
+    ns.UI.Show("raids")
+    local rf2 = ns.UI.pages.raids.frame
+    local n = #raid().rolls
+    click(rf2.rollRows[n])
+    local rr2 = rf2.rollRows[n]
+    assert(rr2.cells[1].shown and rr2.other.shown, "opened with Other player")
+    click(rr2.cells[1])
+    assert(G.TBDLootConfirm.text.text == L.CONFIRM_STRIKE_NONE:format(ns.UI.Name(B), ns.W.ItemLink(32006)), "nobody else rolled")
+    yes()
+    assert(#lastRoll().winners == 0 and rr2.line1.text:find(L.NOBODY, 1, true), "no winner: " .. rr2.line1.text)
+    click(rr2.other)
+    G.TBDLootConfirm.edit:SetText(me); yes() -- the name, then the question
+    yes()
+    assert(lastRoll().winners[1] == me and rr2.line2.text:find(L.WINNER_CHANGED_BY:format(ns.UI.Name(me)), 1, true), "picked by name")
+    ns.UI.Show("log")
+
+    G.InitiateTrade = nil
+    G.GiveMasterLoot, G.GetMasterLootCandidate, G.GetLootSlotLink = nil, nil, oldSlotLink
+    G.C_PartyInfo.GetLootMethod = function() return 3 end
+    ns.Env.GroupMembers, ns.Env.UnitCanonical = realGroup, realUnit
+    ns.Raid.Close()
+    if state().activeRaid then yes() end
+end
 
 -- armor class rule (REQ-LOOT-57, -58, REQ-UI-24, -25): me = mage, Bert = warrior, 31001 = a cloth robe on both lists
 do

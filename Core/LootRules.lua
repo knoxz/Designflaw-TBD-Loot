@@ -5,17 +5,6 @@ local Rules = ns.Rules
 local LR = {}
 ns.LootRules = LR
 
--- REQ-LOOT-01: { item, kind = "prio" | "free", allowed = {sorted names}, prio = n | nil }
-function LR.Decide(S, item, present, now)
-    local r = ns.Prio.ForItem(S, item, present, now)
-    if r.roll then return { item = item, kind = "free", allowed = {} } end
-    local g = r.groups[1]
-    local allowed = {}
-    for i, p in ipairs(g.players) do allowed[i] = p end
-    table.sort(allowed)
-    return { item = item, kind = "prio", allowed = allowed, prio = g.prio }
-end
-
 local function contains(list, name)
     for _, p in ipairs(list or {}) do
         if p == name then return true end
@@ -23,6 +12,37 @@ local function contains(list, name)
     return false
 end
 LR.Contains = contains
+
+local function copyList(list)
+    local out = {}
+    for i, v in ipairs(list or {}) do out[i] = v end
+    return out
+end
+
+-- REQ-LOOT-01, -60: who gets `count` copies (default 1) of an item.
+-- { item, kind = "prio" | "free", allowed = {sorted names}, prio = n | nil, count, sure = {names}, places = n }
+-- sure: they get a copy without a roll. allowed: who rolls for the `places` left, or = sure when no roll is needed.
+function LR.Decide(S, item, present, now, count)
+    count = math.max(1, count or 1)
+    local r = ns.Prio.ForItem(S, item, present, now)
+    if r.roll then return { item = item, kind = "free", allowed = {}, count = count, sure = {}, places = count } end
+    local sure, rollers = {}, nil
+    for _, g in ipairs(r.groups) do
+        local left = count - #sure
+        if left == 0 then break end
+        if #g.players > left then
+            rollers = g.players
+            break
+        end
+        for _, p in ipairs(g.players) do sure[#sure + 1] = p end
+    end
+    local allowed = copyList(rollers or sure)
+    table.sort(allowed)
+    return {
+        item = item, kind = "prio", allowed = allowed, prio = r.groups[1].prio, count = count, sure = sure,
+        places = rollers and count - #sure or #sure,
+    }
+end
 
 -- Two decisions say the same (REQ-LOOT-02).
 function LR.Same(a, b)
@@ -46,24 +66,80 @@ end
 
 -- REQ-LOOT-10: may an officer start a roll-off for this decision?
 function LR.NeedsRollOff(decision)
-    return decision.kind == "free" or #decision.allowed > 1
+    return decision.kind == "free" or #decision.allowed > (decision.places or 1)
 end
 
--- REQ-LOOT-23: under master-loot handling "later", who gets the item and whether I hold it for a roll-off.
--- Returns target, held; nil under "spot" (the panel works as REQ-LOOT-20).
-function LR.MLTarget(decision, ml, me)
-    if ml ~= "later" or not decision then return nil end
-    if decision.kind == "prio" and #decision.allowed == 1 then return decision.allowed[1], false end
-    return me, true
+-- REQ-LOOT-60: everything needed to hand out `copies` copies of an item from a raid:
+-- { copies, pending = {{player, roll}}, disenchants = {...}, free = copies not promised yet,
+--   decision = for the free copies (all of them when none is free), replaces = {roll ids} | nil when none is free }
+function LR.Plan(S, raidId, item, copies, present, now)
+    copies = math.max(1, copies or 1)
+    local pending = ns.Query.PendingWins(S, raidId, item)
+    local disenchants = ns.Query.OpenDisenchants(S, raidId, item)
+    local free = math.max(0, copies - #pending - #disenchants)
+    local plan = { item = item, copies = copies, pending = pending, disenchants = disenchants, free = free }
+    if free > 0 then
+        local won, rest = {}, {}
+        for _, w in ipairs(pending) do won[w.player] = true end
+        for _, p in ipairs(present) do
+            if not won[p] then rest[#rest + 1] = p end
+        end
+        plan.decision = LR.Decide(S, item, rest, now, free)
+    else
+        local seen = {}
+        plan.replaces = {}
+        for _, w in ipairs(pending) do
+            if not seen[w.roll.id] then
+                seen[w.roll.id] = true
+                plan.replaces[#plan.replaces + 1] = w.roll.id
+            end
+        end
+        plan.decision = LR.Decide(S, item, present, now, math.max(1, copies - #disenchants))
+    end
+    return plan
+end
+
+-- REQ-LOOT-23, -67: who gets each of the next n copies: { player, won | de | hold = true }, at most n entries.
+-- Under "later" the copies nobody has a claim on go to me, held for a roll-off; under "spot" they are left out.
+function LR.Handout(plan, n, ml, me)
+    local out = {}
+    local function add(e)
+        if #out < n then out[#out + 1] = e end
+    end
+    for _, w in ipairs(plan.pending) do add({ player = w.player, won = true }) end
+    for _, d in ipairs(plan.disenchants) do add({ player = d.player, de = true }) end
+    if plan.free > 0 then
+        for _, p in ipairs(plan.decision.sure) do add({ player = p }) end
+    end
+    while ml == "later" and #out < n do add({ player = me, hold = true }) end
+    return out
+end
+
+-- Does this hand-out give the player a copy of their own (not one to hold)?
+function LR.GetsCopy(handout, player)
+    for _, e in ipairs(handout) do
+        if e.player == player and not e.hold then return true end
+    end
+    return false
+end
+
+-- Is a copy held for a roll-off in this hand-out, so giving the item to me now means holding it (REQ-LOOT-25)?
+function LR.HasHeld(handout)
+    for _, e in ipairs(handout) do
+        if e.hold then return true end
+    end
+    return false
 end
 
 ------------------------------------------------------------------------
 -- Roll-offs (REQ-LOOT-12, -13, -14)
 ------------------------------------------------------------------------
 -- kind "prio": only `allowed` may roll, 1-100. kind "free": everyone, 1-100 (MS) or 1-99 (OS).
-function LR.NewRollOff(item, kind, allowed, startedAt, seconds)
+-- places: copies to roll for (default 1). sure: players who get a copy besides, without rolling (REQ-LOOT-61).
+function LR.NewRollOff(item, kind, allowed, startedAt, seconds, places, sure)
     return {
         item = item, kind = kind, allowed = allowed or {}, startedAt = startedAt, seconds = seconds,
+        sure = sure or {}, count = (places or 1) + #(sure or {}),
         rolls = {}, order = {}, ignored = {},
     }
 end
@@ -91,7 +167,31 @@ function LR.AddRoll(ro, player, roll, low, high)
     return true
 end
 
--- Sorted accepted rolls, the winners (everyone sharing the top place) and whether it is a tie.
+local function sameRoll(a, b) return a.r == b.r and (a.os or false) == (b.os or false) end
+
+-- REQ-LOOT-61: who gets `count` copies, from sorted rolls. keep: players who have a place already; out: players who
+-- don't want it. tied: the players sharing the deciding place, when a re-roll has to settle it.
+function LR.Rank(rolls, count, keep, out)
+    local winners, tied, cands = copyList(keep), {}, {}
+    local places = count - #winners
+    for _, e in ipairs(rolls) do
+        if not contains(winners, e.p) and not contains(out, e.p) then cands[#cands + 1] = e end
+    end
+    if places > 0 then
+        local last, nxt = cands[places], cands[places + 1]
+        local cut = nxt and sameRoll(last, nxt) and last or nil
+        for i, e in ipairs(cands) do
+            if cut and sameRoll(e, cut) then
+                tied[#tied + 1] = e.p
+            elseif i <= places and #tied == 0 then
+                winners[#winners + 1] = e.p
+            end
+        end
+    end
+    return { rolls = rolls, winners = winners, tied = tied, tie = #tied > 0 }
+end
+
+-- Sorted accepted rolls, the winners, and who is tied for the last place (REQ-LOOT-13, -61).
 function LR.Result(ro)
     local list = {}
     for _, p in ipairs(ro.order) do list[#list + 1] = ro.rolls[p] end
@@ -100,13 +200,56 @@ function LR.Result(ro)
         if a.r ~= b.r then return a.r > b.r end
         return a.p < b.p
     end)
-    local winners = {}
-    local top = list[1]
-    if not top then return { rolls = list, winners = winners, tie = false } end
-    for _, e in ipairs(list) do
-        if e.r == top.r and (e.os or false) == (top.os or false) then winners[#winners + 1] = e.p end
+    return LR.Rank(list, ro.count, ro.sure)
+end
+
+-- The result of a recorded roll-off (a raid.rolls entry): its winners now, and a tie that is still open.
+function LR.RecordResult(r)
+    local res = LR.Rank(r.rolls, r.count, r.winners, r.out)
+    res.winners = r.winners
+    return res
+end
+
+-- Winners with their rolls, in order: { { p, r | nil, os } }.
+function LR.WinnerRolls(rolls, winners)
+    local by, out = {}, {}
+    for _, e in ipairs(rolls) do by[e.p] = e end
+    for i, p in ipairs(winners) do out[i] = by[p] or { p = p } end
+    return out
+end
+
+local function without(list, name)
+    local out = {}
+    for _, p in ipairs(list or {}) do
+        if p ~= name then out[#out + 1] = p end
     end
-    return { rolls = list, winners = winners, tie = #winners > 1 }
+    return out
+end
+
+-- REQ-LOOT-65: strike a winner of a recorded roll-off; the next highest roll moves up.
+-- Returns winners, out, next (who moved up, or nil), tied (players tied for the place); nil if not a winner.
+function LR.Strike(r, player)
+    if not contains(r.winners, player) then return nil end
+    local keep, out = without(r.winners, player), without(r.out, player)
+    out[#out + 1] = player
+    local res = LR.Rank(r.rolls, r.count, keep, out)
+    return res.winners, out, res.winners[#keep + 1], res.tied
+end
+
+-- REQ-LOOT-65: make someone a winner: a free place, else instead of the last winner who hasn't got the item yet.
+-- pending: { [player] = true } for winners still waiting. Returns winners, out, replaced; nil if already a winner.
+function LR.Pick(r, player, pending)
+    if contains(r.winners, player) then return nil end
+    local winners, replaced = copyList(r.winners), nil
+    if #winners >= r.count then
+        local at = #winners
+        for i = #winners, 1, -1 do
+            if pending and pending[winners[i]] then at = i break end
+        end
+        replaced = table.remove(winners, at)
+    end
+    winners[#winners + 1] = player
+    return winners, without(r.out, player), replaced
 end
 
 -- REQ-LOOT-14: ends by time, or once every allowed player of a prio roll-off has rolled.
@@ -122,14 +265,25 @@ function LR.Done(ro, now)
 end
 
 -- REQ-LOOT-15: the ROLL_RESULT data, or nil without accepted rolls.
-function LR.ResultEvent(ro, raid)
+function LR.ResultEvent(ro, raid, replaces)
     local res = LR.Result(ro)
     if #res.rolls == 0 then return nil end
     local rolls = {}
     for i, e in ipairs(res.rolls) do rolls[i] = { p = e.p, r = e.r, os = e.os } end
     return {
         raid = raid, item = ro.item, kind = ro.kind, allowed = ro.kind == "prio" and ro.allowed or nil,
-        rolls = rolls, winner = not res.tie and res.winners[1] or nil,
+        rolls = rolls, winner = not res.tie and res.winners[1] or nil, -- winner: for older clients (REQ-LOOT-62)
+        count = ro.count, sure = #ro.sure > 0 and ro.sure or nil, winners = res.winners, replaces = replaces,
+    }
+end
+
+-- REQ-LOOT-63: the ROLL_RESULT data when every copy goes to a sure player; nil when a roll is needed.
+function LR.AwardEvent(decision, raid, replaces)
+    if LR.NeedsRollOff(decision) then return nil end
+    return {
+        raid = raid, item = decision.item, kind = "prio", allowed = decision.allowed, rolls = {},
+        winner = decision.sure[1], count = #decision.sure, sure = decision.sure, winners = decision.sure,
+        replaces = replaces,
     }
 end
 

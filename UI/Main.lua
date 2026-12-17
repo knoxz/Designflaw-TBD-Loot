@@ -518,6 +518,67 @@ function UI.GiveQuestion(item, player, conflict, picked)
     return text
 end
 
+-- Roll-off winners (REQ-LOOT-61, -65, -66) ------------------------------------------------
+
+-- "2x [Item]" when there are several copies.
+function UI.ItemCount(item, n) return ((n or 1) > 1 and (n .. "x ") or "") .. W.ItemLink(item) end
+
+-- "Anna (95), Bert (88 OS), Carl": winners in class colours with their rolls.
+function UI.WinnerNames(rolls, winners)
+    local out = {}
+    for i, w in ipairs(ns.LootRules.WinnerRolls(rolls, winners)) do
+        out[i] = UI.Name(w.p) .. (w.r and Theme.Color("dim", " (" .. w.r .. (w.os and " OS" or "") .. ")") or "")
+    end
+    return table.concat(out, ", ")
+end
+
+-- Ask, then strike a winner or make the player one. The change is worked out again when the dialog is answered.
+function UI.ChangeWinner(raidId, rollId, player)
+    if not Store.IsStaff() or not Store.ready then return end
+    local ch = ns.RollOff.Change(raidId, rollId, player)
+    if not ch then return end
+    local link, name, text = W.ItemLink(ch.item), UI.Name(player), nil
+    if ch.strike then
+        if ch.next then
+            text = L.CONFIRM_STRIKE_NEXT:format(name, link, UI.Name(ch.next))
+        elseif #ch.tied > 0 then
+            text = L.CONFIRM_STRIKE_TIE:format(name, link, UI.Names(ch.tied))
+        else
+            text = L.CONFIRM_STRIKE_NONE:format(name, link)
+        end
+    elseif ch.replaced then
+        text = L.CONFIRM_PICK_INSTEAD:format(name, link, UI.Name(ch.replaced))
+    else
+        text = L.CONFIRM_PICK:format(name, link)
+    end
+    if ch.has then text = text .. "\n\n" .. Theme.Color("warn", L.WINNER_HAS_IT:format(UI.Name(ch.has))) end
+    UI.Confirm(text, function()
+        local now = ns.RollOff.Change(raidId, rollId, player)
+        if now and now.strike == ch.strike then ns.RollOff.SetWinners(raidId, rollId, now.winners, now.out) end
+    end)
+end
+
+-- The small "×" (strike the winner) / "+" (make winner) button of a candidate line. :SetRoll(ro, player) shows it
+-- for a recorded roll-off and hides it otherwise.
+function UI.WinnerButton(parent)
+    local b = W.Button(parent, "+", 20, function(self)
+        local S = Store.State()
+        if self.rollId and S.activeRaid then UI.ChangeWinner(S.activeRaid, self.rollId, self.player) end
+    end)
+    b:SetHeight(18)
+    function b:SetRoll(ro, player)
+        local r = ro and ro.ended and ro.record
+        self.rollId, self.player = r and r.id, player
+        self:SetShown(r ~= nil and r ~= false and player ~= nil and Store.IsStaff())
+        if not r then return end
+        local won = ns.LootRules.Contains(r.winners, player)
+        self:SetLabel(won and "×" or "+")
+        self.tooltip = won and L.STRIKE_TIP or L.PICK_TIP
+    end
+    b:Hide()
+    return b
+end
+
 -- While the notice covers a page, the page's own frames and regions are hidden so nothing behind it shows
 -- or takes clicks (REQ-UI-14). Only what was shown is hidden, and only that comes back; the page's refresh
 -- then sets the real state.

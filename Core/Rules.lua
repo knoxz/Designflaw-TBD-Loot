@@ -36,6 +36,7 @@ Rules.KINDS = {
     RAID_START = true, RAID_CLOSE = true, ATTEND = true, BENCH = true, UNBENCH = true,
     LOOT_RECEIVE = true, LOOT_ASSIGN = true, TRADE = true, PHASE_START = true,
     RAID_MODE = true, ROLL_RESULT = true, WRONG_NEED = true, LOOT_HOLD = true, DISENCHANT = true,
+    ROLL_WINNERS = true,
 }
 
 Rules.LOOT_MODES = { gate = true, collect = true } -- REQ-LOOT-03

@@ -373,20 +373,67 @@ local function isRoll(v)
         and (v.os == nil or type(v.os) == "boolean")
 end
 
--- REQ-LOOT-15
+-- Up to 40 different names.
+local function isNameSet(v)
+    if not U.IsArrayOf(v, isName, 40) then return false end
+    local seen = {}
+    for _, p in ipairs(v) do
+        if seen[p] then return false end
+        seen[p] = true
+    end
+    return true
+end
+
+-- REQ-LOOT-15, -62; rolls may be empty when nobody had to roll (REQ-LOOT-63)
 K.ROLL_RESULT = {
     check = function(d)
         return isRaidId(d.raid) and isItem(d.item) and (d.kind == "prio" or d.kind == "free")
             and (d.allowed == nil or U.IsArrayOf(d.allowed, isName, 40))
-            and U.IsArrayOf(d.rolls, isRoll, 40) and #d.rolls > 0 and (d.winner == nil or isName(d.winner))
+            and U.IsArrayOf(d.rolls, isRoll, 40) and (d.winner == nil or isName(d.winner))
+            and (d.count == nil or (U.IsPosInt(d.count) and d.count <= 40)) and (d.sure == nil or isNameSet(d.sure))
+            and (d.winners == nil or (isNameSet(d.winners) and #d.winners <= (d.count or 1)))
+            and (d.replaces == nil or U.IsArrayOf(d.replaces, isRaidId, 40))
+            and (#d.rolls > 0 or (d.winners ~= nil and #d.winners > 0))
     end,
     apply = function(S, ev, id)
         local raid, reason = raidNote(S, ev)
         if not raid then return reason end
         local d = ev.d
-        raid.rolls[#raid.rolls + 1] = {
+        local r = {
             id = id, t = ev.t, by = ev.a, item = d.item, kind = d.kind, allowed = d.allowed, rolls = d.rolls, winner = d.winner,
+            count = d.count or 1, sure = d.sure or {}, winners = d.winners or { d.winner }, out = {},
         }
+        for _, old in ipairs(raid.rolls) do
+            for _, rid in ipairs(d.replaces or {}) do
+                if old.id == rid and old.item == r.item and not old.replacedBy then
+                    old.replacedBy = id
+                    r.sureT = math.min(r.sureT or r.t, old.sureT or old.t) -- sure winners won back then
+                end
+            end
+        end
+        raid.rolls[#raid.rolls + 1] = r
+    end,
+}
+
+-- REQ-LOOT-64: an officer changes who won a roll-off, any time; the rolls stay.
+K.ROLL_WINNERS = {
+    check = function(d)
+        return isRaidId(d.raid) and isRaidId(d.roll) and isNameSet(d.winners) and (d.out == nil or isNameSet(d.out))
+    end,
+    apply = function(S, ev)
+        if not isStaff(S, ev.a) then return "officer only" end
+        local raid = S.raids[ev.d.raid]
+        if not raid then return "unknown raid" end
+        if raid.deleted then return "raid deleted" end
+        for _, r in ipairs(raid.rolls or {}) do
+            if r.id == ev.d.roll then
+                if #ev.d.winners > r.count then return "more winners than copies" end
+                r.winners, r.winner, r.out = ev.d.winners, ev.d.winners[1], ev.d.out or {}
+                r.changedBy, r.changedT = ev.a, ev.t
+                return
+            end
+        end
+        return "unknown roll-off"
     end,
 }
 

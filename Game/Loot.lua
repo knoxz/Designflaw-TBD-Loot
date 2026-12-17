@@ -2,7 +2,9 @@
 local _, ns = ...
 local Env, Store, Q = ns.Env, ns.Store, ns.Query
 
-local Loot = { slots = {}, pendingAssign = {}, pendingHold = {}, rollWins = {} }
+-- pendingAssign: [item|player] = { { at, hold }, ... }, oldest first: the same item can go to one player twice.
+-- given: [slot] = when I last gave it; the slot clears a moment later (REQ-LOOT-67).
+local Loot = { slots = {}, pendingAssign = {}, given = {}, rollWins = {} }
 ns.Loot = Loot
 
 local matcher = ns.Pattern.FromFormat
@@ -14,6 +16,16 @@ local M = {
     self = matcher(_G.LOOT_ITEM_SELF),
     won = matcher(_G.LOOT_ROLL_WON),
 }
+
+-- The oldest assignment I made for this item and player in the last minute, taken off the queue (REQ-LOOT-68).
+local function takeAssign(key)
+    local queue = Loot.pendingAssign[key]
+    while queue and queue[1] do
+        local e = table.remove(queue, 1)
+        if GetTime() - e.at < 60 then return e end
+    end
+    return nil
+end
 
 -- Parse a loot message: returns player (canonical), item link; nil when it isn't a receive.
 function Loot.Parse(msg)
@@ -59,11 +71,9 @@ local function onLootMessage(_, msg)
     local me = Env.Me()
     local staff = Store.IsStaff()
     local assignKey = item .. "|" .. player
-    local assigned = Loot.pendingAssign[assignKey]
-    if assigned and GetTime() - assigned < 60 and staff then
-        Loot.pendingAssign[assignKey] = nil
-        local hold = Loot.pendingHold[assignKey] and player == me or nil -- REQ-LOOT-25: held for a roll-off
-        Loot.pendingHold[assignKey] = nil
+    local assigned = staff and takeAssign(assignKey)
+    if assigned then
+        local hold = assigned.hold and player == me or nil -- REQ-LOOT-25: held for a roll-off
         Store.Author("LOOT_ASSIGN", { raid = rid, item = item, player = player, seq = seq, hold = hold }) -- REQ-ITEM-03
     elseif staff or player == me then
         -- Assumption (log size): staff clients and the receiver report
@@ -91,7 +101,10 @@ local function readSlots()
     Env.Fire("TBD_LOOT")
 end
 
-Env.On("LOOT_OPENED", readSlots) -- staff during a raid get the loot panel (UI/LootPanel.lua, REQ-LOOT-20)
+Env.On("LOOT_OPENED", function() -- staff during a raid get the loot panel (UI/LootPanel.lua, REQ-LOOT-20)
+    wipe(Loot.given)
+    readSlots()
+end)
 Env.On("LOOT_SLOT_CLEARED", function() if #Loot.slots > 0 then readSlots() end end)
 Env.On("LOOT_CLOSED", function()
     wipe(Loot.slots)
@@ -115,9 +128,11 @@ function Loot.Give(slot, player, hold)
             local link = GetLootSlotLink(slot)
             local item = Env.ItemIDFromLink(link)
             if item then
-                Loot.pendingAssign[item .. "|" .. player] = GetTime()
-                Loot.pendingHold[item .. "|" .. player] = hold and player == Env.Me() or nil
+                local key = item .. "|" .. player
+                Loot.pendingAssign[key] = Loot.pendingAssign[key] or {}
+                table.insert(Loot.pendingAssign[key], { at = GetTime(), hold = hold and player == Env.Me() or nil })
             end
+            Loot.given[slot] = GetTime()
             GiveMasterLoot(slot, ci)
             Env.Debug("GiveMasterLoot " .. tostring(link) .. " -> " .. player)
             return true
@@ -135,9 +150,35 @@ function Loot.Present()
 end
 
 -- REQ-PRIO-15: the armor class conflict for an item among the players present, or nil (Core/Armor.lua).
-function Loot.ArmorConflict(item)
+-- handout: who gets the copies now (LR.Handout); no conflict when the copies suffice for both sides (REQ-LOOT-69).
+function Loot.ArmorConflict(item, handout)
     local armor = ns.Armor.OfItem(Env.ItemType(item))
-    return ns.Armor.ForItem(Store.State(), item, Loot.Present(), Env.Now(), armor, Env.ClassOf)
+    local conflict = ns.Armor.ForItem(Store.State(), item, Loot.Present(), Env.Now(), armor, Env.ClassOf)
+    if conflict and handout and ns.Armor.Settled(conflict, function(p) return ns.LootRules.GetsCopy(handout, p) end) then
+        return nil
+    end
+    return conflict
+end
+
+-- The loot-window entries with this item, in slot order (REQ-LOOT-60).
+function Loot.SlotsOf(item)
+    local out = {}
+    for _, s in ipairs(Loot.slots) do
+        if s.item == item then out[#out + 1] = s end
+    end
+    return out
+end
+
+-- The next slot to give the item from: one I didn't just give away, else the first; nil without one (REQ-LOOT-67).
+function Loot.NextSlot(item)
+    local first
+    for _, s in ipairs(Loot.SlotsOf(item)) do
+        if s.slot then
+            first = first or s.slot
+            if not Loot.given[s.slot] or GetTime() - Loot.given[s.slot] > 3 then return s.slot end
+        end
+    end
+    return first
 end
 
 -- Is the slot still in the loot window with the same item? (a confirm dialog can outlive it)

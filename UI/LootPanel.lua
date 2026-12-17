@@ -1,6 +1,7 @@
 -- Master-loot helper panel next to the loot window (REQ-LOOT-20). Owner/officers, running raid only.
 -- One block per item: name, status, "Rolls" and "Details", then the candidates, each with a "Give" button.
 -- Under master-loot handling "later" (REQ-LOOT-22..24) each item has a target and "Distribute all" gives them out.
+-- Several copies of one item share a block: one roll-off, one target per copy (REQ-LOOT-60, -67).
 local _, ns = ...
 local Theme, W, Env, Store, L, LR, Q = ns.Theme, ns.W, ns.Env, ns.Store, ns.L, ns.LootRules, ns.Query
 local Armor = ns.Armor
@@ -34,13 +35,14 @@ local function give(button)
     local line = button.line
     local r, c = line.block, line.cand
     if not (r and c and r.slot) then return end
-    local slot, item, player = r.slot, r.item, c.player
+    local item, player = r.item, c.player
     local hold = r.hold and player == Env.Me() -- REQ-LOOT-25
     local function go()
-        if slotHolds(slot, item) then ns.Loot.Give(slot, player, hold) end
+        local slot = ns.Loot.NextSlot(item)
+        if slot then ns.RollOff.Give(slot, item, player, hold) end
     end
     local picked = r.expected and r.expected[player]
-    local conflict = ns.Loot.ArmorConflict(item)
+    local conflict = ns.Loot.ArmorConflict(item, r.handout)
     if picked and not Armor.IsMismatch(conflict, player) then
         go()
     else -- not who the addon picked, or the wrong armor class (REQ-LOOT-57): ask first
@@ -65,6 +67,8 @@ local function buildLine(r)
     l.give:SetPoint("RIGHT", 0, 0)
     l.give:SetHeight(18)
     l.give.line = l
+    l.win = ns.UI.WinnerButton(l) -- REQ-LOOT-66
+    l.win:SetPoint("RIGHT", l.give, "LEFT", -4, 0)
     l:SetScript("OnEnter", function(self)
         if self.cand and self.cand.tier then ns.UI.PrioTooltip(self, self.cand) end
     end)
@@ -83,9 +87,9 @@ local function distribute()
     for i, p in ipairs(frame.plan or {}) do
         C_Timer.After((i - 1) * 0.3, function()
             if not slotHolds(p.slot, p.item) then return end
-            local conflict = ns.Loot.ArmorConflict(p.item)
-            if not Armor.MayDistribute(conflict, p.player) then return tellSkipped(p.item, conflict) end
-            ns.Loot.Give(p.slot, p.player, p.hold)
+            local conflict = ns.Loot.ArmorConflict(p.item, p.handout)
+            if not p.de and not Armor.MayDistribute(conflict, p.player) then return tellSkipped(p.item, conflict) end
+            ns.RollOff.Give(p.slot, p.item, p.player, p.hold)
         end)
     end
 end
@@ -141,8 +145,7 @@ local function build()
         r.details:SetPoint("TOPRIGHT", 0, -HEAD_H + 20)
         r.details:SetHeight(18)
         r.rolls = W.Button(r, L.RO_ROLLS, 60, function(self)
-            local d = self.row.decision
-            if d and ns.RollOff.CanStart(d) then ns.RollOff.Start(d.item, d.kind, d.allowed) end
+            if self.row.item then ns.RollOff.Request(self.row.item) end
         end, "primary")
         r.rolls:SetPoint("RIGHT", r.details, "LEFT", -4, 0)
         r.rolls:SetHeight(18)
@@ -151,22 +154,24 @@ local function build()
             local S = Store.State()
             local raid = S.activeRaid and S.raids[S.activeRaid]
             if not (raid and raid.de and row.slot) then return end
-            local slot, item, de, rid = row.slot, row.item, raid.de, raid.id
+            local item, de, rid = row.item, raid.de, raid.id
             W.Confirm(L.CONFIRM_DE:format(W.ItemLink(item), ns.UI.Name(de)), function()
-                if not slotHolds(slot, item) then return end
+                local slot = ns.Loot.NextSlot(item)
+                if not slot then return end
+                ns.RollOff.Give(slot, item, de, nil, true)
                 if not Q.OpenDisenchant(Store.State(), rid, item) then
                     Store.Author("DISENCHANT", { raid = rid, item = item, player = de })
                 end
-                ns.Loot.Give(slot, de)
             end)
         end)
         r.me = W.Button(r, L.TO_ME, 40, function(self) -- REQ-LOOT-29
             local row = self.row
-            local slot, item, hold, me = row.slot, row.item, row.meHold, Env.Me()
+            local item, hold, me = row.item, row.meHold, Env.Me()
             local function go()
-                if slot and slotHolds(slot, item) then ns.Loot.Give(slot, me, hold) end
+                local slot = ns.Loot.NextSlot(item)
+                if slot then ns.RollOff.Give(slot, item, me, hold) end
             end
-            local conflict = ns.Loot.ArmorConflict(item)
+            local conflict = ns.Loot.ArmorConflict(item, row.handout)
             if hold or not Armor.IsMismatch(conflict, me) then return go() end
             W.Confirm(ns.UI.GiveQuestion(item, me, conflict, true), go) -- REQ-LOOT-57
         end)
@@ -205,48 +210,63 @@ local function build()
     frame:Hide()
 end
 
--- Status line: best prio or free roll, then the roll-off state; under "later" the target (REQ-LOOT-24).
-local function statusText(d, ro, target, hold)
+-- Status line: best prio or free roll, then the roll-off state, then who the copies go to (REQ-LOOT-24, -67).
+-- handout: LR.Handout; skip(player): an armor class conflict keeps that copy in the window.
+local function statusText(d, ro, plan, handout, later, skip)
     local parts = {}
     if d.kind == "prio" then
         parts[1] = Theme.Color("accent2", L.PANEL_PRIO:format(d.prio))
     else
         parts[1] = Theme.Color("warn", L.FREE_ROLL)
     end
-    local res = ro and (ro.result or LR.Result(ro))
     if ro and not ro.ended then
         local left = math.max(0, math.ceil(ro.startedAt + ro.seconds - GetTime()))
         parts[#parts + 1] = Theme.Color("title", L.RO_LEFT:format(left))
-    elseif ro and res and res.tie then
-        parts[#parts + 1] = Theme.Color("warn", L.TIE)
-    elseif ro and res and res.rolls[1] then
-        parts[#parts + 1] = Theme.Color("good", L.RO_WINNER_MARK .. " " .. ns.UI.Name(res.rolls[1].p))
-    elseif d.kind == "prio" and LR.NeedsRollOff(d) and not target then
+    elseif ro then
+        if #ro.result.winners > 0 then
+            parts[#parts + 1] = Theme.Color("good", L.RO_WINNER_MARK .. " " .. ns.UI.Names(ro.result.winners))
+        end
+        if ro.result.tie then parts[#parts + 1] = Theme.Color("warn", L.TIE) end
+    elseif plan.decision.kind == "prio" and LR.NeedsRollOff(plan.decision) and not later then
         parts[#parts + 1] = Theme.Color("warn", L.PANEL_ROLL_NEEDED)
     end
-    if target then
-        parts[#parts + 1] = Theme.Color(hold and "warn" or "good", "→ " .. (hold and L.PANEL_HOLD or ns.UI.Name(target)))
+    local held
+    for _, e in ipairs(handout) do
+        if e.de then
+            parts[#parts + 1] = Theme.Color("warn", "→ " .. L.DE_SHORT .. " " .. ns.UI.Name(e.player))
+        elseif e.hold then
+            if not held and not skip(e.player) then parts[#parts + 1] = Theme.Color("warn", "→ " .. L.PANEL_HOLD) end
+            held = true
+        elseif not e.won and (later or plan.copies > 1) and not skip(e.player) then
+            parts[#parts + 1] = Theme.Color("good", "→ " .. ns.UI.Name(e.player))
+        end
     end
     return table.concat(parts, "  ·  ")
 end
 
--- Who may get the item without a question: the roll-off winner, or the only best-prio candidate, or under
--- "later" the target (REQ-LOOT-23). Returns the set and the one player "Distribute all" gives it to.
-local function expected(d, ro, target, de)
-    local res = ro and ro.ended and (ro.result or LR.Result(ro))
-    if res and #res.rolls == 0 and not ro.cancelled and d.kind == "free" and de then -- REQ-LOOT-52, -53
-        return { [de] = true }, de, true, true
-    end
-    if res and #res.winners > 0 then
-        if res.tie and not target then return {} end
-        if not res.tie then return { [res.winners[1]] = true }, res.winners[1], true end
-    end
-    if target then return { [target] = true }, target end
-    if d.kind == "prio" and not LR.NeedsRollOff(d) and d.allowed[1] then return { [d.allowed[1]] = true } end
-    return {}
+-- Who may get the item without a question: everyone the hand-out names.
+local function expected(handout)
+    local out = {}
+    for _, e in ipairs(handout) do out[e.player] = true end
+    return out
 end
 
-local function fillLine(l, c, d, canGive)
+-- The loot window with equal items put together: { item, slots = { slot or false }, simulated } in slot order.
+local function blocks()
+    local out, by = {}, {}
+    for _, s in ipairs(ns.Loot.slots) do
+        local g = s.item and by[s.item]
+        if s.item and not g then
+            g = { item = s.item, slots = {}, simulated = s.simulated }
+            by[s.item] = g
+            out[#out + 1] = g
+        end
+        if g then g.slots[#g.slots + 1] = s.slot or false end
+    end
+    return out
+end
+
+local function fillLine(l, c, d, canGive, ro)
     l.cand = c
     l:Show()
     if c.prio then
@@ -254,14 +274,16 @@ local function fillLine(l, c, d, canGive)
     else
         l.prio:SetText("")
     end
-    local tie = c.tie and not c.roll and Theme.Color("warn", " (" .. L.TIE .. ")") or ""
+    local tie = (c.tied or c.tie and not c.roll and not (ro and ro.ended)) and Theme.Color("warn", " (" .. L.TIE .. ")") or ""
     l.name:SetText(ns.UI.Name(c.player) .. tie)
     local roll = ""
     if c.roll then
         roll = Theme.Color(c.winner and "good" or (c.os and "dim" or "title"), c.roll .. (c.os and " OS" or ""))
-        if c.winner then roll = roll .. Theme.Color("good", " « " .. L.RO_WINNER_MARK) end
     end
+    if c.winner then roll = roll .. Theme.Color("good", " « " .. L.RO_WINNER_MARK) end
+    if c.out then roll = roll .. Theme.Color("dim", " " .. L.RO_OUT) end
     l.roll:SetText(roll)
+    l.win:SetRoll(ro, c.player)
     l.give:Show()
     l.give:SetEnabled(canGive)
     l.give:SetStyle(l.block.expected[c.player] and "primary" or nil)
@@ -274,58 +296,64 @@ local function textLine(l, text)
     l.name:SetText(Theme.Color("dim", text))
     l.roll:SetText("")
     l.give:Hide()
+    l.win:Hide()
 end
 
 function Panel.Refresh()
     if not frame or not frame:IsShown() then return end
     local S = Store.State()
+    local raid = S.activeRaid and S.raids[S.activeRaid]
+    if not raid then return Panel.Hide() end
     local present = ns.Loot.Present()
     local canML = ns.Loot.CanMasterLoot()
-    local count = math.min(#ns.Loot.slots, ITEMS)
-    local perItem = maxLines(count)
+    local items = blocks()
+    local perItem = maxLines(math.min(#items, ITEMS))
     local y, pretend, noML = -34, false, false
-    local raid = S.activeRaid and S.raids[S.activeRaid]
-    local ml, me = raid and raid.ml, Env.Me()
-    local plan, skipped = {}, {}
+    local ml, me = raid.ml, Env.Me()
+    local later = ml == "later"
+    local plans, skipped = {}, {}
     for i, r in ipairs(frame.rows) do
-        local s = ns.Loot.slots[i]
-        r:SetShown(s ~= nil)
-        if s then
-            local d = LR.Decide(S, s.item, present, Env.Now())
-            local ro = ns.RollOff.For(s.item)
-            local target, held = LR.MLTarget(d, ml, me) -- REQ-LOOT-23
-            local to, rolled
-            r.item, r.slot, r.decision = s.item, s.slot, d
-            local toDE
-            r.expected, to, rolled, toDE = expected(d, ro, target, raid and raid.de)
-            r.hold = held and not rolled and to == me -- a roll-off winner on the spot is a real receive
-            local conflict = ns.Loot.ArmorConflict(s.item)
-            local goes = to ~= nil and (target or toDE) and true or false -- "Distribute all" has a target for it
-            local leave = goes and not Armor.MayDistribute(conflict, to) -- REQ-LOOT-58
-            if goes and s.slot then
-                local list = leave and skipped or plan
-                list[#list + 1] = { slot = s.slot, item = s.item, player = to, hold = r.hold, conflict = conflict }
+        local b = items[i]
+        r:SetShown(b ~= nil)
+        if b then
+            local plan = ns.RollOff.Plan(b.item)
+            local d = LR.Decide(S, b.item, present, Env.Now(), plan.copies) -- shown: everyone, promised copies included
+            local ro = ns.RollOff.For(b.item)
+            local handout = LR.Handout(plan, #b.slots, ml, me) -- REQ-LOOT-67
+            local slot = b.slots[1] or nil
+            r.item, r.slot, r.handout = b.item, slot, handout
+            r.expected = expected(handout)
+            r.hold = LR.HasHeld(handout) and not LR.GetsCopy(handout, me) -- my own win or solo prio is a real receive
+            local conflict = ns.Loot.ArmorConflict(b.item, handout)
+            local function skip(player) return not Armor.MayDistribute(conflict, player) end -- REQ-LOOT-58
+            local toDE, leave = false, false
+            for n, e in ipairs(handout) do
+                toDE = toDE or e.de == true
+                local stays = later and not e.de and skip(e.player)
+                leave = leave or stays
+                if slot and (later or e.de) then
+                    local list = stays and skipped or plans
+                    list[#list + 1] = { slot = b.slots[n], item = b.item, player = e.player, hold = e.hold, de = e.de,
+                        conflict = conflict, handout = handout }
+                end
             end
-            r.icon:SetItem(s.item)
-            r.name:SetText(W.ItemLink(s.item))
-            r.status:SetText(statusText(d, ro, not rolled and not leave and target or nil, held)
-                .. (toDE and Theme.Color("warn", "  ·  → " .. L.DE_SHORT .. " " .. ns.UI.Name(raid.de)) or ""))
-            -- REQ-LOOT-29: "Me" holds it, unless I am its only best-prio candidate or won its roll-off
-            local _, unclear = LR.MLTarget(d, "later", me)
-            local res = ro and ro.ended and (ro.result or LR.Result(ro))
-            local iWon = res and not res.tie and res.winners[1] == me
-            r.meHold = unclear and not iWon or nil
-            r.me:SetEnabled(s.slot ~= nil and canML)
-            r.de:SetShown(raid ~= nil and raid.de ~= nil)
-            r.de:SetEnabled(s.slot ~= nil and canML)
+            r.icon:SetItem(b.item)
+            r.name:SetText(ns.UI.ItemCount(b.item, #b.slots))
+            r.status:SetText(statusText(d, ro, plan, handout, later, skip))
+            -- REQ-LOOT-29: "Me" holds an undecided or someone else's won copy, unless I get one of my own anyway
+            local mine = LR.Handout(plan, #b.slots, "later", me)
+            r.meHold = not LR.GetsCopy(mine, me) and (#plan.pending > 0 or LR.HasHeld(mine)) or nil
+            r.me:SetEnabled(slot ~= nil and canML)
+            r.de:SetShown(raid.de ~= nil)
+            r.de:SetEnabled(slot ~= nil and canML)
             r.de:SetStyle(toDE and "primary" or nil)
-            r.rolls:SetEnabled(ns.RollOff.CanStart(d))
+            r.rolls:SetEnabled(ns.RollOff.CanStart(plan, ro))
             local cands = {}
             for _, c in ipairs(ns.LootTab.Rows(d, ro)) do
                 if not c.ignored then cands[#cands + 1] = c end
             end
-            local canGive = s.slot ~= nil and canML
-            if s.simulated then pretend = true elseif not canML and #cands > 0 then noML = true end
+            local canGive = slot ~= nil and canML
+            if b.simulated then pretend = true elseif not canML and #cands > 0 then noML = true end
             local shown = #cands > perItem and perItem - 1 or #cands
             local used = 0
             local head = HEAD_H
@@ -338,7 +366,7 @@ function Panel.Refresh()
                 l:ClearAllPoints()
                 l:SetPoint("TOPLEFT", 36, -head - (j - 1) * LINE_H)
                 if j <= shown then
-                    fillLine(l, cands[j], d, canGive)
+                    fillLine(l, cands[j], d, canGive, ro)
                     used = j
                 elseif j == shown + 1 and #cands > shown then
                     textLine(l, L.PANEL_MORE:format(#cands - shown))
@@ -357,9 +385,9 @@ function Panel.Refresh()
             y = y - h - GAP
         end
     end
-    frame.plan, frame.skipped = plan, skipped
-    frame.distribute:SetShown(ml == "later")
-    frame.distribute:SetEnabled(#plan + #skipped > 0 and canML and not pretend)
+    frame.plan, frame.skipped = plans, skipped
+    frame.distribute:SetShown(later)
+    frame.distribute:SetEnabled(#plans + #skipped > 0 and canML and not pretend)
     local note = pretend and L.PANEL_PRETEND or (noML and L.ML_UNAVAILABLE) or ""
     frame.note:SetText(note)
     local noteH = note ~= "" and (frame.note:GetStringHeight() or 14) + 8 or 0

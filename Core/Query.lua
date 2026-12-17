@@ -215,7 +215,7 @@ function Q.Held(S, player, raidId)
     return out
 end
 
--- REQ-LOOT-40: copies I hold to hand out, each paired with a roll-off winner: { player, item, key, raid }, by key.
+-- REQ-LOOT-40: a copy I hold to hand out: held for a roll-off, or collected as the loot officer.
 local function toHandOut(S, me, c)
     if c.holder ~= me or c.de or not live(S, c) then return false end
     if c.held then return true end
@@ -224,52 +224,126 @@ local function toHandOut(S, me, c)
         and c.via ~= "trade" and not c.fixedBy
 end
 
+-- The copies I hold to hand out, by key; raid and item are optional filters (REQ-LOOT-60).
+function Q.ToHandOut(S, me, raidId, item)
+    local out = {}
+    for _, c in pairs(S.copies) do
+        if (not raidId or c.raid == raidId) and (not item or c.item == item) and toHandOut(S, me, c) then out[#out + 1] = c end
+    end
+    table.sort(out, function(a, b) return a.key < b.key end)
+    return out
+end
+
+-- When copies of the item from the raid reached each player for good: { [player] = { times, ascending } }. A copy
+-- that is then held for a roll-off or disenchanted doesn't count (REQ-LOOT-62).
+local function arrivals(S, raidId, item)
+    local out = {}
+    for _, c in pairs(S.copies) do
+        if c.raid == raidId and c.item == item then
+            local h = c.history or {}
+            for i, e in ipairs(h) do
+                local after = h[i + 1] and h[i + 1].k
+                if (e.k == "drop" or e.k == "trade" or e.k == "fix") and e.p and after ~= "hold" and after ~= "de" then
+                    out[e.p] = out[e.p] or {}
+                    table.insert(out[e.p], e.t)
+                end
+            end
+        end
+    end
+    for _, list in pairs(out) do table.sort(list) end
+    return out
+end
+
+-- REQ-LOOT-62: roll-off wins whose copy has not reached the winner yet, in log order: { { player, roll } }.
+function Q.PendingWins(S, raidId, item)
+    local raid = raidId and S.raids[raidId]
+    local out = {}
+    if not raid then return out end
+    local came = arrivals(S, raidId, item)
+    for _, r in ipairs(raid.rolls or {}) do
+        if r.item == item and not r.replacedBy then
+            local sure = {}
+            for _, p in ipairs(r.sure) do sure[p] = true end
+            for _, p in ipairs(r.winners) do
+                local since, settled = sure[p] and r.sureT or r.t, false
+                for i, t in ipairs(came[p] or {}) do
+                    if t >= since then
+                        table.remove(came[p], i) -- each copy settles one win
+                        settled = true
+                        break
+                    end
+                end
+                if not settled then out[#out + 1] = { player = p, roll = r } end
+            end
+        end
+    end
+    return out
+end
+
+-- A recorded roll-off by its event id, or nil.
+function Q.FindRoll(S, raidId, id)
+    local raid = raidId and S.raids[raidId]
+    for _, r in ipairs(raid and raid.rolls or {}) do
+        if r.id == id then return r end
+    end
+    return nil
+end
+
+-- The roll-off that still decides something for an item: the newest with a winner waiting for the item, or the last one
+-- while it has no winner (a tie, everyone struck). nil: nothing open.
+function Q.OpenRoll(S, raidId, item)
+    local raid = raidId and S.raids[raidId]
+    if not raid then return nil end
+    local waiting = {}
+    for _, w in ipairs(Q.PendingWins(S, raidId, item)) do waiting[w.roll.id] = true end
+    local newest = true
+    for i = #(raid.rolls or {}), 1, -1 do
+        local r = raid.rolls[i]
+        if r.item == item and not r.replacedBy then
+            if waiting[r.id] then return r end
+            if newest and (#r.winners == 0 or ns.LootRules.RecordResult(r).tie) then return r end
+            newest = false
+        end
+    end
+    return nil
+end
+
+-- REQ-LOOT-40, -54: copies I hold to hand out, each paired with a roll-off winner or a disenchanter:
+-- { player, de, item, key, raid }, by key.
 function Q.Owed(S, me)
     local groups, order = {}, {}
-    for _, c in pairs(S.copies) do
-        if toHandOut(S, me, c) then
-            local g = c.raid .. "|" .. c.item
-            if not groups[g] then
-                groups[g] = { raid = c.raid, item = c.item, copies = {} }
-                order[#order + 1] = g
-            end
-            local list = groups[g].copies
-            list[#list + 1] = c
+    for _, c in ipairs(Q.ToHandOut(S, me)) do
+        local g = c.raid .. "|" .. c.item
+        if not groups[g] then
+            groups[g] = { raid = c.raid, item = c.item, copies = {} }
+            order[#order + 1] = g
         end
+        table.insert(groups[g].copies, c)
     end
     local out = {}
     for _, g in ipairs(order) do
         local grp = groups[g]
-        table.sort(grp.copies, function(a, b) return a.key < b.key end)
-        local delivered = {}
-        for _, c in pairs(S.copies) do
-            if c.raid == grp.raid and c.item == grp.item and c.holder then delivered[c.holder] = true end
-        end
-        -- roll-off winners and open DISENCHANTs (REQ-LOOT-54) for the item, newest first
-        local raid = S.raids[grp.raid]
         local cands = {}
-        for _, r in ipairs(raid.rolls or {}) do
-            if r.item == grp.item and r.winner then cands[#cands + 1] = { t = r.t, id = r.id, player = r.winner } end
+        for i, w in ipairs(Q.PendingWins(S, grp.raid, grp.item)) do
+            if w.player ~= me then cands[#cands + 1] = { t = w.roll.t, id = w.roll.id, i = i, player = w.player } end
         end
-        for _, dd in ipairs(raid.disenchants or {}) do
-            if dd.item == grp.item and not dd.key then cands[#cands + 1] = { t = dd.t, id = dd.id, player = dd.player, de = true } end
+        for i, dd in ipairs(Q.OpenDisenchants(S, grp.raid, grp.item)) do
+            if dd.player ~= me then cands[#cands + 1] = { t = dd.t, id = dd.id, i = i, player = dd.player, de = true } end
         end
-        table.sort(cands, function(a, b)
-            if a.t ~= b.t then return a.t > b.t end
-            return a.id > b.id
-        end)
-        local picked, seen = {}, {}
-        for _, e in ipairs(cands) do
-            local p = e.player
-            if p ~= me and (e.de or (not seen[p] and not delivered[p])) then
-                if not e.de then seen[p] = true end
-                picked[#picked + 1] = e
-                if #picked == #grp.copies then break end
+        -- the newest decisions count when there are more than copies; within one roll-off the better place first
+        local function order2(newestFirst)
+            return function(a, b)
+                if a.t ~= b.t then return (a.t > b.t) == newestFirst end
+                if a.id ~= b.id then return (a.id > b.id) == newestFirst end
+                return a.i < b.i
             end
         end
-        for i = 1, #picked do -- oldest of the picked winners gets the lowest copy
+        table.sort(cands, order2(true))
+        local picked = {}
+        for i = 1, math.min(#cands, #grp.copies) do picked[i] = cands[i] end
+        table.sort(picked, order2(false)) -- the oldest of them gets the lowest copy
+        for i, e in ipairs(picked) do
             local c = grp.copies[i]
-            local e = picked[#picked + 1 - i]
             out[#out + 1] = { player = e.player, de = e.de, item = c.item, key = c.key, raid = c.raid }
         end
     end
@@ -277,13 +351,19 @@ function Q.Owed(S, me)
     return out
 end
 
--- REQ-LOOT-53: the raid's first open DISENCHANT for an item, or nil.
-function Q.OpenDisenchant(S, raidId, item)
+-- The raid's open DISENCHANTs for an item, in log order (REQ-LOOT-51).
+function Q.OpenDisenchants(S, raidId, item)
     local raid = raidId and S.raids[raidId]
+    local out = {}
     for _, dd in ipairs(raid and raid.disenchants or {}) do
-        if dd.item == item and not dd.key then return dd end
+        if dd.item == item and not dd.key then out[#out + 1] = dd end
     end
-    return nil
+    return out
+end
+
+-- REQ-LOOT-53: the first of them, or nil.
+function Q.OpenDisenchant(S, raidId, item)
+    return Q.OpenDisenchants(S, raidId, item)[1]
 end
 
 function Q.OwedTo(S, me, player)

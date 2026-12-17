@@ -217,9 +217,26 @@ local function build(f)
 end
 
 -- One row per roll-off (REQ-UI-12): icon, item » winner, a dim info line, then the rolls in a grid.
+-- Owner and officers click a name to strike a winner or make someone one (REQ-LOOT-66).
 local function newRollCell(row)
-    local cell = CreateFrame("Frame", nil, row)
+    local cell = CreateFrame("Button", nil, row)
     cell:SetHeight(RO_CELL_H - 2)
+    cell.hover = W.Fill(cell, "accent", 0.14, "ARTWORK")
+    cell.hover:Hide()
+    cell:SetScript("OnEnter", function(self)
+        if not row.staff then return end
+        self.hover:Show()
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.won and L.STRIKE_TIP or L.PICK_TIP, 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    cell:SetScript("OnLeave", function(self)
+        self.hover:Hide()
+        GameTooltip:Hide()
+    end)
+    cell:SetScript("OnClick", function(self)
+        if row.staff then UI.ChangeWinner(row.raid, row.id, self.player) end
+    end)
     cell.hl = W.Fill(cell, "good", 0.14)
     cell.rank = W.Text(cell, 10, "dim", "RIGHT")
     cell.rank:SetWidth(18)
@@ -258,47 +275,82 @@ local function newRollRow(f, c)
         UI.Refresh()
     end)
     row.cells = {}
+    -- REQ-LOOT-66: anyone can be made the winner, also someone who didn't roll
+    row.other = W.Button(row, L.OTHER_PLAYER, 140, function()
+        local raid, id = row.raid, row.id
+        UI.Confirm(L.PICK_PROMPT:format(W.ItemLink(row.icon.item)), function(text)
+            local p = resolve(text)
+            local r = p and Q.FindRoll(Store.State(), raid, id)
+            if r and not ns.LootRules.Contains(r.winners, p) then UI.ChangeWinner(raid, id, p) end
+        end, "", receivers)
+    end)
+    row.other:SetHeight(20)
     return row
 end
 
+-- The winners of a recorded roll-off, or tie / nobody.
+local function winnersText(r)
+    local parts = {}
+    if #r.winners > 0 then parts[1] = UI.WinnerNames(r.rolls, r.winners) end
+    if ns.LootRules.RecordResult(r).tie then parts[#parts + 1] = Theme.Color("warn", L.TIE) end
+    if #parts == 0 then parts[1] = Theme.Color("bad", L.NOBODY) end
+    return table.concat(parts, ", ")
+end
+
 -- Fills a roll-off row and returns its height; the rolls only when open.
-local function fillRollRow(S, row, r, width, open)
-    row.id = r.id
+local function fillRollRow(row, r, width, open, raidId, staff)
+    row.id, row.raid, row.staff = r.id, raidId, staff
     row.icon:SetItem(r.item)
     row.toggle:SetText(open and "\226\128\147" or "+") -- en dash / plus
-    local top = r.rolls[1]
-    local who = r.winner and UI.PlayerText(S, r.winner) or Theme.Color("warn", L.TIE)
-    if top then who = who .. Theme.Color("dim", " (" .. top.r .. (top.os and " OS" or "") .. ")") end
-    row.line1:SetText(W.ItemLink(r.item) .. "  »  " .. who)
+    row.line1:SetText(UI.ItemCount(r.item, r.count) .. "  »  " .. winnersText(r))
     local info = { UI.Time(r.t), r.kind == "prio" and L.RO_KIND_PRIO or L.FREE_ROLL, L.RO_ROLLS_N:format(#r.rolls) }
     if r.kind == "prio" and r.allowed and #r.allowed > 0 then info[#info + 1] = L.RO_FOR:format(UI.Names(r.allowed)) end
+    if r.changedBy then table.insert(info, 2, Theme.Color("warn", L.WINNER_CHANGED_BY:format(UI.Name(r.changedBy)))) end
+    if r.replacedBy then table.insert(info, 2, L.ROLL_REPLACED) end
     row.line2:SetText(table.concat(info, "  ·  "))
+    row.other:SetShown(open and staff)
     if not open then
         for _, cell in ipairs(row.cells) do cell:Hide() end
         row:SetHeight(LOOT_H - 4)
         return LOOT_H - 4
     end
-    -- rolls arrive sorted (main spec first, highest first); on a tie the top rolls are marked
+    -- rolls arrive sorted (main spec first, highest first); winners are marked, on a tie the tied rolls; winners who
+    -- didn't roll follow at the end
+    local LR = ns.LootRules
+    local tied = LR.RecordResult(r).tied
+    local list = {}
+    for i, e in ipairs(r.rolls) do list[i] = e end
+    for _, w in ipairs(LR.WinnerRolls(r.rolls, r.winners)) do
+        if not w.r then list[#list + 1] = w end
+    end
     local cols = math.max(1, math.floor((width - ICON_X - 4) / RO_CELL_MIN))
     local cellW = math.floor((width - ICON_X - 4) / cols)
-    for i, e in ipairs(r.rolls) do
+    for i, e in ipairs(list) do
         local cell = pool(row.cells, i, function() return newRollCell(row) end)
         cell:ClearAllPoints()
         cell:SetPoint("TOPLEFT", row, "TOPLEFT", ICON_X + ((i - 1) % cols) * cellW,
             -(40 + math.floor((i - 1) / cols) * RO_CELL_H))
         cell:SetWidth(cellW - 4)
         cell:Show()
-        local won = r.winner == e.p
-        local tied = not r.winner and top and e.r == top.r and (not e.os) == (not top.os)
-        cell.hl:SetShown(won or tied)
+        local won = LR.Contains(r.winners, e.p)
+        local isTied = LR.Contains(tied, e.p)
+        cell.player, cell.won = e.p, won
+        cell.hl:SetShown(won or isTied)
         Theme.Paint(cell.hl, won and "good" or "warn", 0.14)
-        cell.rank:SetText(i .. ".")
-        cell.name:SetText(e.os and Theme.Color("dim", e.p) or UI.Name(e.p))
-        local roll = e.os and Theme.Color("dim", e.r .. " OS") or tostring(e.r)
-        cell.roll:SetText((won or tied) and Theme.Color(won and "good" or "warn", e.r .. (e.os and " OS" or "")) or roll)
+        cell.rank:SetText(e.r and (i .. ".") or "")
+        local out = LR.Contains(r.out, e.p) and Theme.Color("dim", " " .. L.RO_OUT) or ""
+        cell.name:SetText((e.os and Theme.Color("dim", e.p) or UI.Name(e.p)) .. out)
+        local roll = (e.r or "-") .. (e.os and " OS" or "")
+        cell.roll:SetText((won or isTied) and Theme.Color(won and "good" or "warn", roll)
+            or (e.os and Theme.Color("dim", roll) or roll))
     end
-    for i = #r.rolls + 1, #row.cells do row.cells[i]:Hide() end
-    local h = 40 + math.ceil(#r.rolls / cols) * RO_CELL_H + 4
+    for i = #list + 1, #row.cells do row.cells[i]:Hide() end
+    local h = 40 + math.ceil(#list / cols) * RO_CELL_H + 4
+    if staff then
+        row.other:ClearAllPoints()
+        row.other:SetPoint("TOPLEFT", ICON_X, -h)
+        h = h + 26
+    end
     row:SetHeight(h)
     return h
 end
@@ -354,9 +406,10 @@ local function historyLines(raid, c)
     for i, e in ipairs(c.history or {}) do list[#list + 1] = { t = e.t or 0, n = i, text = stepText(e) } end
     for i, r in ipairs(raid and raid.rolls or {}) do
         if r.item == c.item and (r.t or 0) >= (c.t or 0) - ROLL_BEFORE then
-            local top = r.rolls and r.rolls[1]
-            local text = r.winner and L.H_ROLLOFF:format(UI.Name(r.winner), top and top.r or 0) or L.H_ROLLOFF_TIE
-            list[#list + 1] = { t = r.t or 0, n = 1000 + i, text = text }
+            list[#list + 1] = { t = r.t or 0, n = 1000 + i, text = L.H_ROLLOFF:format(winnersText(r)) }
+            if r.changedBy then
+                list[#list + 1] = { t = r.changedT or 0, n = 2000 + i, text = L.WINNER_CHANGED_BY:format(UI.Name(r.changedBy)) }
+            end
         end
     end
     table.sort(list, function(a, b)
@@ -615,7 +668,7 @@ local function refresh(f)
         row:SetPoint("RIGHT", c, "RIGHT", -6, 0)
         row:Show()
         row.stripe:SetAlpha(i % 2 == 0 and 0.35 or 0.15)
-        y = y + fillRollRow(S, row, r, width, f.openRoll == r.id) + 4
+        y = y + fillRollRow(row, r, width, f.openRoll == r.id, raid.id, staff) + 4
     end
     for i = #rolls + 1, #f.rollRows do f.rollRows[i]:Hide() end
 

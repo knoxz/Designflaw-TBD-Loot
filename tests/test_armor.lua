@@ -168,3 +168,15 @@ T.add("REQ-LOOT-57 REQ-LOOT-58", "asking before Give, and what Distribute all ma
     T.eq(Armor.MayDistribute(k, T.OFFICER), false, "held by a master looter who is no candidate")
     T.eq(Armor.MayDistribute(nil, B), true, "no conflict")
 end)
+
+T.add("REQ-LOOT-69", "no conflict when the copies suffice for matching and non-matching candidates", function()
+    local conflict = { match = { { player = "Anna Alpha" }, { player = "Dora Delta" } }, other = { { player = "Bert Beta" } }, fit = {} }
+    local function among(...)
+        local set = {}
+        for _, p in ipairs({ ... }) do set[p] = true end
+        return function(p) return set[p] == true end
+    end
+    T.ok(not ns.Armor.Settled(conflict, among("Anna Alpha", "Bert Beta")))
+    T.ok(not ns.Armor.Settled(conflict, among("Anna Alpha", "Dora Delta")), "both copies to matching players: still warned")
+    T.ok(ns.Armor.Settled(conflict, among("Anna Alpha", "Dora Delta", "Bert Beta")))
+end)

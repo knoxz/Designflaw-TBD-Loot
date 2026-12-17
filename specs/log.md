@@ -44,7 +44,8 @@ Event id = `a .. "#" .. n`.
 | `BIS_REMOVE_DECLINE` | `req` (event id of the request) | owner, officer, not the requester | bis |
 | `RAID_START` | `mode?` (`gate`/`collect`), `lead?` (raid id = this event's id) | owner, officer | raid |
 | `RAID_MODE` | `raid`, `mode`, `lead` | owner, officer; running raid | loot |
-| `ROLL_RESULT` | `raid`, `item`, `kind`, `allowed?`, `rolls`, `winner?` | owner, officer | loot |
+| `ROLL_RESULT` | `raid`, `item`, `kind`, `allowed?`, `rolls`, `winner?`, `count?`, `sure?`, `winners?`, `replaces?` | owner, officer | loot |
+| `ROLL_WINNERS` | `raid`, `roll` (event id of the `ROLL_RESULT`), `winners`, `out?` | owner, officer | loot |
 | `WRONG_NEED` | `raid`, `item`, `player`, `allowed` | owner, officer | loot |
 | `RAID_CLOSE` | `raid` | owner, officer | raid |
 | `ATTEND` | `raid`, `players` (non-members are skipped) | anyone | raid |
