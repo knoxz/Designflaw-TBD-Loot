@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0 (2026-12-18)
+
+- Several copies of one item (tier sets, double drops) are rolled out together: one roll, and the highest rolls win
+  one copy each. This works for "Roll on the spot", "Hold and roll later" and "Officer collects". The loot panel and
+  the Loot tab show such an item once as "2x [Item]", and raid chat and the roll popup say how many copies there are.
+- For a listed item, the best prio still goes first: whoever has a better prio gets a copy without rolling, the next
+  prio group rolls for the rest. If there are enough copies for everyone with the best prio, the button reads
+  "Assign without a roll".
+- On a tie, only the tie for the last copy is rolled again; players above it keep their win. If fewer people roll than
+  there are copies, the rest goes to the disenchanter, if one is set.
+- When you hold the items, each winner's line in the Loot tab has its own "Trade" button.
+- Officers can change the winner, for troll rolls or players who don't want the item after all: "×" strikes a winner
+  and the next highest roll moves up, "+" makes someone else the winner. In the Raids tab, click a name in an opened
+  roll-off, or use "Other player ..." for someone who didn't roll; this also works after the raid. The new winner is
+  posted in raid chat and recorded. An item already handed out still has to be traded.
+- Fixed: two copies of the same item given to yourself to roll out later were only partly marked as held.
+- Everyone who hands out loot should update: older versions ignore winner changes and see only one winner.
+
 ## 1.3.0 (2026-12-15)
 
 - New optional armor class rule, off by default: a checkbox under Settings in Manage. Players may list armor of a lower
