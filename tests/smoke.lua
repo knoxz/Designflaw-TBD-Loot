@@ -607,7 +607,20 @@ ns.UI.Show("raids")
 local rf = ns.UI.pages.raids.frame
 local rid = ns.Store.State().raidList[1]
 assert(rf.selected == rid, "newest raid selected")
-assert(rf.sub.text:find(ns.L.RAID_NOT_COUNTED, 1, true), "first raid of the phase marked: " .. rf.sub.text) -- REQ-RAID-18
+assert(not rf.sub.text:find(ns.L.RAID_NOT_COUNTED, 1, true), "first raid of the phase counts: " .. rf.sub.text) -- REQ-RAID-18
+do -- REQ-RAID-19: an officer marks the raid as not counting and back
+    assert(rf.count.shown and rf.count.text.text == ns.L.UNCOUNT_RAID, "count button")
+    click(rf.count)
+    assert(ns.Store.State().raids[rid].uncounted == true, "raid marked")
+    assert(rf.sub.text:find(ns.L.RAID_NOT_COUNTED, 1, true), "header mark: " .. rf.sub.text)
+    assert(rf.list.rows[1].info.text:find(ns.L.NOT_COUNTED_SHORT, 1, true), "row mark: " .. rf.list.rows[1].info.text)
+    assert(rf.count.text.text == ns.L.COUNT_RAID, "button flips")
+    local S = ns.Store.State()
+    local last = S.raids[rid] and ns.UI.Describe({ k = "RAID_ATTENDANCE", d = { raid = rid, counts = false } })
+    assert(last and last:find(ns.L.RAID_NOT_COUNTED, 1, true), "log line: " .. tostring(last))
+    click(rf.count)
+    assert(not ns.Store.State().raids[rid].uncounted and rf.count.text.text == ns.L.UNCOUNT_RAID, "counts again")
+end
 assert(rf.list.rows[1].info.text == ns.L.RAID_COUNTS:format(0, 1), "raid row: " .. tostring(rf.list.rows[1].info.text))
 local lootRow = rf.loot[1]
 assert(lootRow.line1.text:find("Design Paws", 1, true), "receiver shown")

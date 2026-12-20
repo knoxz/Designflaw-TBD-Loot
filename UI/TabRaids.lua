@@ -118,7 +118,9 @@ local function build(f)
         local date = UI.Time(r.startT) .. (r.running and ("  " .. Theme.Color("good", "»")) or "")
         if r.deleted then date = Theme.Color("dim", UI.Time(r.startT)) .. "  " .. Theme.Color("bad", L.DELETED) end
         row.date:SetText(date)
-        row.info:SetText(L.RAID_COUNTS:format(r.players, r.items))
+        local info = L.RAID_COUNTS:format(r.players, r.items)
+        if r.uncounted and not r.deleted then info = info .. "  ·  " .. Theme.Color("warn", L.NOT_COUNTED_SHORT) end -- REQ-RAID-19
+        row.info:SetText(info)
     end)
     f.list:SetPoint("TOPLEFT", 0, -28)
     f.list:SetPoint("BOTTOMLEFT", 0, 30)
@@ -164,6 +166,12 @@ local function build(f)
     end, "danger")
     f.delete:SetHeight(22)
     f.delete:SetPoint("TOPRIGHT", c, "TOPRIGHT", -6, 0)
+    -- REQ-RAID-19: holidays and other raids that shouldn't count for attendance
+    f.count = W.Button(c, L.UNCOUNT_RAID, 120, function(self)
+        if f.selected then Store.Author("RAID_ATTENDANCE", { raid = f.selected, counts = self.uncounted == true }) end
+    end)
+    f.count:SetHeight(22)
+    f.count:SetPoint("RIGHT", f.delete, "LEFT", -6, 0)
     f.sub = W.Text(c, 11, "dim")
     f.sub:SetWidth(470)
     f.sub:SetWordWrap(true)
@@ -522,7 +530,7 @@ local function refresh(f)
         if not raid.deleted or f.showDeleted then
             data[#data + 1] = {
                 id = raid.id, startT = raid.startT, running = S.activeRaid == raid.id, deleted = raid.deleted,
-                players = presentCount(raid), items = #visibleLoot(S, raid.id),
+                players = presentCount(raid), items = #visibleLoot(S, raid.id), uncounted = not Q.CountsForAttendance(S, raid),
             }
         end
     end
@@ -556,8 +564,9 @@ local function refresh(f)
         sub = sub .. "  ·  " .. Theme.Color("good", L.RUNNING)
     end
     sub = sub .. "  ·  " .. L.PHASE_N:format(raid.phase)
-    if not raid.deleted and not Q.CountsForAttendance(S, raid) then -- REQ-RAID-18
+    if not raid.deleted and not Q.CountsForAttendance(S, raid) then -- REQ-RAID-19
         sub = sub .. "  ·  " .. Theme.Color("warn", L.RAID_NOT_COUNTED)
+        if raid.uncountedBy then sub = sub .. " (" .. UI.Name(raid.uncountedBy) .. ")" end
     end
     if raid.deleted then sub = sub .. "  ·  " .. Theme.Color("bad", L.DELETED_BY:format(raid.deletedBy and UI.Name(raid.deletedBy) or "?")) end
     f.sub:SetText(sub)
@@ -565,6 +574,10 @@ local function refresh(f)
     f.delete:SetStyle(raid.deleted and "primary" or "danger")
     f.delete.text:SetText(raid.deleted and L.RESTORE_RAID or L.DELETE_RAID)
     f.delete:SetShown(staffAny)
+    f.count.uncounted = raid.uncounted == true
+    f.count.text:SetText(raid.uncounted and L.COUNT_RAID or L.UNCOUNT_RAID)
+    f.count.tooltip = raid.uncounted and L.COUNT_RAID_TIP or L.UNCOUNT_RAID_TIP
+    f.count:SetShown(staffAny and not raid.deleted)
     staff = staffAny and not raid.deleted -- a deleted raid takes no corrections
     y = y + 28
 

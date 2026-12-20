@@ -420,8 +420,9 @@ local function settings()
     return ns.Query.Setting(S, "windowWeeks"), ns.Query.Setting(S, "penaltyWeeks")
 end
 
--- "80% (4/5)", dimmed while attendance doesn't affect the prio yet (REQ-PRIO-13).
+-- "80% (4/5)", dimmed while attendance doesn't affect the prio yet (REQ-PRIO-13); "–" while no raid counts.
 function UI.AttendanceText(info)
+    if info.total == 0 then return Theme.Color("dim", "–") end
     local s = ("%d%% (%d/%d)"):format(info.pct, info.att, info.total)
     return info.counts and s or Theme.Color("dim", s)
 end

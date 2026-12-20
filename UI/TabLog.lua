@@ -48,6 +48,11 @@ local function describe(ev)
         local raid = Store.State().raids[d.raid]
         return raid and L.RAID_OF:format(UI.Time(raid.startT)) or tostring(d.raid)
     end
+    if k == "RAID_ATTENDANCE" then -- REQ-RAID-19
+        local raid = Store.State().raids[d.raid]
+        return (raid and L.RAID_OF:format(UI.Time(raid.startT)) or tostring(d.raid)) .. ": "
+            .. (d.counts and L.RAID_COUNTED or L.RAID_NOT_COUNTED)
+    end
     if k == "MEMBER_ADD" and type(d.players) == "table" then return "+ " .. UI.Names(d.players) end
     if k == "MEMBER_REMOVE" then return "- " .. UI.Name(d.player) end
     return ""

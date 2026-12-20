@@ -8,7 +8,7 @@ ns.Replay = Replay
 local function fresh(verdicts)
     return {
         roster = nil,         -- { id, owner, officers = {}, guild, settings, createdT }
-        raids = {},           -- [raidId] = { id, startT, closeT, startedBy, attendees = {}, bench = {}, manual = {}, phase, phaseT }
+        raids = {},           -- [raidId] = { id, startT, closeT, startedBy, attendees = {}, bench = {}, manual = {}, phase, phaseT, uncounted }
         raidList = {},        -- raid ids in start order
         activeRaid = nil,
         firstRaidT = nil,
@@ -336,6 +336,19 @@ K.RAID_RESTORE = {
         if not raid.deleted then return "not deleted" end
         raid.deleted, raid.deletedBy, raid.deletedT = nil, nil, nil
         raid.restoredBy = ev.a
+    end,
+}
+
+-- REQ-RAID-19: an officer marks a raid as (not) counting for attendance, at any time; latest wins.
+K.RAID_ATTENDANCE = {
+    check = function(d) return isRaidId(d.raid) and type(d.counts) == "boolean" end,
+    apply = function(S, ev)
+        if not isStaff(S, ev.a) then return "officer only" end
+        local raid = S.raids[ev.d.raid]
+        if not raid then return "unknown raid" end
+        if raid.deleted then return "raid deleted" end -- REQ-RAID-15
+        raid.uncounted = not ev.d.counts or nil
+        raid.uncountedBy = raid.uncounted and ev.a or nil
     end,
 }
 

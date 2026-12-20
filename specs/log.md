@@ -58,5 +58,6 @@ Event id = `a .. "#" .. n`.
 | `LOOT_FIX` | `key` (copy key), `player?` | owner, officer | items |
 | `LOOT_ADD` | `raid`, `item`, `player` | owner, officer | items |
 | `RAID_DELETE` / `RAID_RESTORE` | `raid` | owner, officer | raid |
+| `RAID_ATTENDANCE` | `raid`, `counts` (bool) | owner, officer | raid |
 | `MEMBER_ADD` | `players` (1–40 names) | owner, officer | roles |
 | `MEMBER_REMOVE` | `player` | owner, officer | roles |

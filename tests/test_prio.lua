@@ -148,12 +148,17 @@ T.add("REQ-PRIO-13", "attendance affects the prio only after minWeeks of counted
     T.eq(b.counts, true); T.eq(b.tier, 3)
     T.eq(info(5, set, A).tier, 1)
     T.eq(info(2, { minWeeks = 0 }, B).tier, 3) -- off
-    -- the wait starts after the uncounted weeks of the phase (REQ-RAID-18)
+    -- the first weeks of the phase are counted; attendance waits for the later of both (REQ-RAID-18)
     local both = { graceWeeks = 2, minWeeks = 4 }
     b = info(1, both, B)
-    T.eq(b.total, 0); T.eq(b.tier, 1); T.eq(b.countsFrom, nil)
-    T.eq(info(6, both, B).tier, 1)
-    T.eq(info(7, both, B).tier, 3)
+    T.eq(b.total, 1); T.eq(b.tier, 1); T.eq(b.countsFrom, 30000000 + 4 * ns.WEEK)
+    T.eq(info(4, both, B).tier, 1)
+    T.eq(info(5, both, B).tier, 3)
+    local long = { graceWeeks = 6, minWeeks = 0 }
+    b = info(5, long, B)
+    T.eq(b.total, 5); T.eq(b.tier, 1); T.eq(b.countsFrom, 30000000 + 6 * ns.WEEK)
+    b = info(7, long, B)
+    T.eq(b.att .. "/" .. b.total, "1/7"); T.eq(b.tier, 3)
     -- a wait as long as the window still ends
     T.eq(info(4, { minWeeks = 4, windowWeeks = 4 }, B).tier, 3)
     T.eq(info(1, { minWeeks = 52, windowWeeks = 1 }, C).tier, 3)

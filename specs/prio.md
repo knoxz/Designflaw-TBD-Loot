@@ -16,7 +16,7 @@
 | REQ-PRIO-10 | No candidates → the item is rolled, main spec before off spec. | T, G |
 | REQ-PRIO-11 | Officers see the ordering when they open loot as master looter and can hand the item to a candidate from it (`GiveMasterLoot` if the client has it). | G |
 | REQ-PRIO-12 | Prio is a view computed at query time with the current time; it is not stored. | R |
-| REQ-PRIO-13 | Attendance affects the prio only once the oldest counted raid in the window (REQ-RAID-09, -18) started at least `minWeeks` × 7 days ago (user, 2026-12-15: missing one of two raids must not mean 50 %). Until then, and while no raid counts, **everyone is Tier 1**; the percentage is still shown. The wait is at most `windowWeeks` − 1 weeks, because older raids leave the window. 0 turns the wait off. | T |
+| REQ-PRIO-13 | Attendance affects the prio only once the oldest counted raid in the window (REQ-RAID-09, -19) started at least `minWeeks` × 7 days ago **and** the first `graceWeeks` of the current phase are over (REQ-RAID-18) (user, 2026-12-15: missing one of two raids must not mean 50 %). Until then, and while no raid counts, **everyone is Tier 1**; the percentage is still shown. The wait is at most `windowWeeks` − 1 weeks, because older raids leave the window. 0 turns the wait off. | T |
 
 ## Armor class rule (user, 2026-12-15)
 

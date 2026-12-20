@@ -98,7 +98,7 @@ T.add("REQ-RAID-09", "attendance window of N weeks", function()
     T.same({ Q.Attendance(s, A, now) }, { 0, 0 })
 end)
 
-T.add("REQ-RAID-18", "raids in the first weeks of a phase don't count for attendance", function()
+T.add("REQ-RAID-18", "in the first weeks of a phase attendance is shown but everyone is Tier 1", function()
     T.eq(ns.Rules.SETTINGS.graceWeeks.default, 2)
     local w = T.World()
     T.Roster(w, { graceWeeks = 2, windowWeeks = 52 })
@@ -109,32 +109,87 @@ T.add("REQ-RAID-18", "raids in the first weeks of a phase don't count for attend
         w:ev(T.OFFICER, "RAID_CLOSE", { raid = rid }, t + 3600)
         return rid
     end
+    local function info(p, now) return Q.PlayerInfo(w:state(), p, now) end
+    local t0 = 20000000
+    local first = raid(t0, { A })
+    raid(t0 + ns.WEEK, { A, B })
+    -- the raids of the first weeks are counted and shown
+    local b = info(B, t0 + ns.WEEK + 7200)
+    T.eq(b.att .. "/" .. b.total, "1/2"); T.eq(b.pct, 50)
+    T.eq(b.counts, false); T.eq(b.tier, 1); T.eq(b.countsFrom, t0 + 2 * ns.WEEK)
+    T.eq(info(B, t0 + 2 * ns.WEEK - 1).tier, 1)
+    -- exactly graceWeeks after the start they count for the tier, the first weeks included
+    b = info(B, t0 + 2 * ns.WEEK)
+    T.eq(b.counts, true); T.eq(b.tier, 3)
+    T.eq(info(A, t0 + 2 * ns.WEEK).tier, 1)
+    T.eq((Q.Penalty(w:state(), A, w.t)), 0) -- join raids as before
+    T.eq(Q.JoinT(w:state(), A, w.t), t0)
+    -- before the first phase event the weeks start with the first raid that is not deleted
+    w:ev(T.OFFICER, "RAID_DELETE", { raid = first }, t0 + 2 * ns.WEEK)
+    T.eq(Q.GraceEndT(w:state()), t0 + 3 * ns.WEEK)
+    T.eq(info(B, t0 + 2 * ns.WEEK + 60).counts, false)
+    w:ev(T.OFFICER, "RAID_RESTORE", { raid = first }, t0 + 2 * ns.WEEK + 60)
+    T.eq(Q.GraceEndT(w:state()), t0 + 2 * ns.WEEK)
+    -- a new phase starts its own weeks; earlier raids in the window are still shown
+    local p = t0 + 3 * ns.WEEK
+    w:ev(T.OFFICER, "PHASE_START", { name = "P2" }, p)
+    raid(p + ns.DAY, { A })
+    b = info(B, p + ns.DAY + 7200)
+    T.eq(b.att .. "/" .. b.total, "1/3"); T.eq(b.counts, false); T.eq(b.tier, 1)
+    b = info(B, p + 2 * ns.WEEK)
+    T.eq(b.counts, true); T.eq(b.tier, 3)
+    -- 0 = off
+    w:ev(T.OFFICER, "SETTING", { key = "graceWeeks", value = 0 }, p + ns.DAY + 7300)
+    T.eq(info(B, p + ns.DAY + 7400).counts, true)
+end)
+
+T.add("REQ-RAID-19", "officers mark a raid as not counting for attendance", function()
+    local w = T.World()
+    T.Roster(w, { windowWeeks = 52 })
+    local C = "Carl Gamma"
+    local t0 = 20000000
+    local function raid(t, players)
+        local r = w:ev(T.OFFICER, "RAID_START", nil, t)
+        local rid = Id(r.a, r.n)
+        w:ev(T.OFFICER, "ATTEND", { raid = rid, players = players }, t + 60)
+        w:ev(T.OFFICER, "RAID_CLOSE", { raid = rid }, t + 3600)
+        return rid
+    end
+    local r1 = raid(t0, { A, B })
+    local r2 = raid(t0 + ns.WEEK, { A, C })
+    w:ev(T.OFFICER, "LOOT_RECEIVE", { raid = r2, item = 5, player = A, seq = 1 }, t0 + ns.WEEK + 120)
     local function att(p)
         local a, n = Q.Attendance(w:state(), p, w.t)
         return a .. "/" .. n
     end
-    local t0 = 20000000
-    local first = raid(t0, { A })
-    raid(t0 + ns.WEEK, { A })
-    raid(t0 + 2 * ns.WEEK - 1, { A })
-    T.eq(att(A), "0/0"); T.eq(att(B), "0/0")
-    raid(t0 + 2 * ns.WEEK, { A, B }) -- exactly 2 weeks after the start counts
-    T.eq(att(A), "1/1"); T.eq(att(B), "1/1")
-    T.eq((Q.Penalty(w:state(), A, w.t)), 0) -- uncounted raids are still join raids
-    T.eq(Q.JoinT(w:state(), A, w.t), t0)
-    -- a new phase starts its own weeks; the raids before it keep their verdict
-    local p = t0 + 3 * ns.WEEK
-    w:ev(T.OFFICER, "PHASE_START", { name = "P2" }, p)
-    raid(p + ns.DAY, { A })
-    T.eq(att(A), "1/1")
-    raid(p + 2 * ns.WEEK, { A })
-    T.eq(att(A), "2/2"); T.eq(att(B), "1/2")
-    -- before the first phase event the weeks start with the first raid that is not deleted
-    w:ev(T.OFFICER, "RAID_DELETE", { raid = first })
-    T.eq(att(A), "1/1"); T.eq(att(B), "0/1")
-    w:ev(T.OFFICER, "RAID_RESTORE", { raid = first })
-    T.eq(att(A), "2/2")
-    -- 0 = off, also for past raids
-    w:ev(T.OFFICER, "SETTING", { key = "graceWeeks", value = 0 })
-    T.eq(att(A), "6/6")
+    T.eq(att(B), "1/2")
+    -- permissions and checks
+    T.eq(w:verdict(w:ev(A, "RAID_ATTENDANCE", { raid = r2, counts = false })).reason, "officer only")
+    T.eq(w:verdict(w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = "Nobody Here#9", counts = false })).reason, "unknown raid")
+    T.eq(w:verdict(w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = r2 })).invalid, true)
+    T.eq(att(B), "1/2")
+    -- left out entirely: neither attended nor a roster raid
+    T.eq(w:okay(w:ev(T.OWNER, "RAID_ATTENDANCE", { raid = r2, counts = false })), true)
+    local S = w:state()
+    T.eq(S.raids[r2].uncounted, true); T.eq(S.raids[r2].uncountedBy, T.OWNER)
+    T.eq(Q.CountsForAttendance(S, S.raids[r2]), false)
+    T.eq(att(A), "1/1"); T.eq(att(B), "1/1"); T.eq(att(C), "0/1")
+    -- still a join raid, its loot still counts
+    T.eq(Q.JoinT(S, C, w.t), t0 + ns.WEEK)
+    T.eq(Q.Received(S, A, 5), true)
+    -- not the oldest counted raid (REQ-PRIO-13)
+    w:ev(T.OFFICER, "SETTING", { key = "minWeeks", value = 4 })
+    w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = r1, counts = false })
+    w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = r2, counts = true })
+    local a = Q.PlayerInfo(w:state(), A, w.t)
+    T.eq(a.total, 1); T.eq(a.countsFrom, t0 + ns.WEEK + 4 * ns.WEEK)
+    -- latest wins, also back
+    w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = r1, counts = true })
+    T.eq(att(B), "1/2"); T.eq(w:state().raids[r1].uncounted, nil)
+    -- the running raid can be marked; a deleted one can't
+    local r3 = w:ev(T.OFFICER, "RAID_START", nil, t0 + 2 * ns.WEEK)
+    local rid3 = Id(r3.a, r3.n)
+    T.eq(w:okay(w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = rid3, counts = false })), true)
+    w:ev(T.OFFICER, "RAID_DELETE", { raid = rid3 })
+    T.eq(w:verdict(w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = rid3, counts = true })).reason, "raid deleted")
 end)

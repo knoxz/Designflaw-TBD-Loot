@@ -74,10 +74,9 @@ local function firstRaidT(S)
     return nil
 end
 
--- REQ-RAID-18: false for raids in the first graceWeeks of their phase.
+-- REQ-RAID-19: false for raids an officer marked as not counting for attendance.
 function Q.CountsForAttendance(S, raid)
-    local phaseT = raid.phaseT or firstRaidT(S) or raid.startT
-    return raid.startT >= phaseT + Q.Setting(S, "graceWeeks") * ns.WEEK
+    return not raid.uncounted
 end
 
 -- REQ-RAID-09: attended / counted roster raids started within the window, and the start of the oldest of them.
@@ -96,10 +95,20 @@ function Q.Attendance(S, player, now)
     return att, total, oldest
 end
 
--- REQ-PRIO-13: when attendance starts to affect the prio, given the oldest counted raid; nil while no raid counts.
+-- REQ-RAID-18: the end of the first graceWeeks of the current phase, or nil before the first raid.
+function Q.GraceEndT(S)
+    local startT = Q.PhaseStartT(S)
+    return startT and startT + Q.Setting(S, "graceWeeks") * ns.WEEK
+end
+
+-- REQ-PRIO-13, REQ-RAID-18: when attendance starts to affect the prio, given the oldest counted raid; nil while no
+-- raid counts. The later of: minWeeks after the oldest counted raid, and the end of the phase's first graceWeeks.
 function Q.AttendanceFrom(S, oldest)
     if not oldest then return nil end
-    return oldest + math.min(Q.Setting(S, "minWeeks"), Q.Setting(S, "windowWeeks") - 1) * ns.WEEK
+    local from = oldest + math.min(Q.Setting(S, "minWeeks"), Q.Setting(S, "windowWeeks") - 1) * ns.WEEK
+    local grace = Q.GraceEndT(S)
+    if grace and grace > from then from = grace end
+    return from
 end
 
 -- REQ-PRIO-02 (integer math, strict boundaries)
