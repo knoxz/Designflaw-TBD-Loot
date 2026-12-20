@@ -3,7 +3,7 @@
 ## Notes: Guild BiS-list loot system with attendance-based priority, synced over the guild channel.
 ## Notes-deDE: Gilden-Lootsystem mit BiS-Listen und Teilnahme-Priorität, abgeglichen über den Gildenkanal.
 ## Author: Designflaw
-## Version: 1.4.0
+## Version: 1.5.0
 ## X-License: MIT
 ## X-Website: https://github.com/knoxz/Designflaw-TBD-Loot
 ## X-Curse-Project-ID: 1870177

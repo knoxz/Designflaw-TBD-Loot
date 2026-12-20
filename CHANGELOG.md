@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.0 (2026-12-20)
+
+- Attendance shows real numbers from the first raid on, instead of 0 % during the first weeks of a phase.
+- In the first weeks of a phase attendance is shown but doesn't affect the prio yet: everyone is Tier 1, and the
+  percentage is dimmed. Once those weeks are over, every raid in the window counts for the tier, the first weeks
+  included. The setting in Manage is now called "Tier 1 weeks at phase start".
+- Officers can leave single raids out of attendance, for example raids on holidays: select the raid in the Raids tab
+  and click "Doesn't count" ("Count again" undoes it). Such a raid counts neither for nor against anyone; its loot
+  still counts. It is marked "not counted" in the raid list and its header.
+- A player with no counted raid yet shows "–" instead of "0 % (0/0)".
+- Fixed: the addon window and the load message showed an older version number than the addon list.
+- Everyone should update: older versions ignore raids marked as not counting, so their attendance and prio differ.
+
 ## 1.4.0 (2026-12-18)
 
 - Several copies of one item (tier sets, double drops) are rolled out together: one roll, and the highest rolls win
