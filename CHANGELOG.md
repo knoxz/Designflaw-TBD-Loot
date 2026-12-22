@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1 (2026-12-22)
+
+- Scroll bars now work with the mouse in every tab: drag the violet bar, or click above or below it to jump there.
+  Before, only the mouse wheel scrolled.
+- Scroll bars are easier to hit, and they light up when you point at them.
+
 ## 1.5.0 (2026-12-20)
 
 - Attendance shows real numbers from the first raid on, instead of 0 % during the first weeks of a phase.
