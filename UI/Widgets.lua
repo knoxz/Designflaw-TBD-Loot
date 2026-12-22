@@ -274,7 +274,7 @@ function W.Suggest(edit, source)
 end
 
 ------------------------------------------------------------------------
--- Scroll area with a slim violet thumb.
+-- Scroll area with a slim violet thumb: mouse wheel, drag the thumb, or click the bar (REQ-UI-26).
 ------------------------------------------------------------------------
 function W.Scroll(parent)
     local s = CreateFrame("ScrollFrame", nil, parent)
@@ -282,36 +282,92 @@ function W.Scroll(parent)
     content:SetSize(1, 1)
     s:SetScrollChild(content)
     s.content = content
+    -- the track fills the 8 px the content leaves free; the thumb in it is drawn slimmer
     local track = CreateFrame("Frame", nil, s)
     track:SetPoint("TOPRIGHT", s, "TOPRIGHT", 0, 0)
     track:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", 0, 0)
-    track:SetWidth(4)
+    track:SetWidth(8)
+    track:SetHitRectInsets(0, -4, 0, 0) -- easier to hit: also a little right of the bar
+    track:EnableMouse(true)
     local thumb = track:CreateTexture(nil, "OVERLAY")
-    Theme.Paint(thumb, "accent", 0.6)
-    thumb:SetWidth(4)
     s.track, s.thumb = track, thumb
+    local grab -- while dragging: how far below the thumb's top edge the mouse holds it
+
+    local function paint()
+        local active = grab or track.hovered
+        Theme.Paint(thumb, "accent", active and 1 or 0.6)
+        thumb:SetWidth(active and 6 or 4)
+    end
+    paint()
+
+    -- height of the view, height of the thumb, largest scroll offset
+    local function metrics()
+        local view, total = s:GetHeight(), content:GetHeight()
+        local h = total > 0 and math.min(view, math.max(20, view * view / total)) or view
+        return view, h, math.max(0, total - view)
+    end
 
     local function layout()
-        local view, total = s:GetHeight(), content:GetHeight()
-        local max = math.max(0, total - view)
+        local view, h, max = metrics()
         if s:GetVerticalScroll() > max then s:SetVerticalScroll(max) end
         if max <= 0 or view <= 0 then
-            thumb:Hide()
+            track:Hide()
             return
         end
-        thumb:Show()
-        local h = math.max(20, view * view / total)
+        track:Show()
         thumb:SetHeight(h)
         thumb:ClearAllPoints()
-        thumb:SetPoint("TOP", track, "TOP", 0, -(view - h) * s:GetVerticalScroll() / max)
+        thumb:SetPoint("TOPRIGHT", track, "TOPRIGHT", 0, -(view - h) * s:GetVerticalScroll() / max)
     end
     s.Layout = layout
+
+    local function scrollTo(v)
+        local _, _, max = metrics()
+        s:SetVerticalScroll(math.min(max, math.max(0, v)))
+        layout()
+    end
+
+    -- how far the mouse is below the top of the track
+    local function mouseY()
+        local top = track:GetTop()
+        if not top then return nil end
+        local _, y = GetCursorPosition()
+        return top - y / track:GetEffectiveScale()
+    end
+    local function drag()
+        local y = mouseY()
+        local view, h, max = metrics()
+        if not y or view <= h then return end
+        scrollTo((y - grab) / (view - h) * max)
+    end
+    local function release()
+        grab = nil
+        track:SetScript("OnUpdate", nil)
+        paint()
+    end
+    track:SetScript("OnMouseDown", function(_, button)
+        local y = mouseY()
+        local view, h, max = metrics()
+        if button ~= "LeftButton" or not y or max <= 0 then return end
+        local thumbTop = (view - h) * s:GetVerticalScroll() / max
+        -- on the thumb: keep hold of that spot; beside it: the thumb jumps to the mouse
+        grab = (y >= thumbTop and y <= thumbTop + h) and (y - thumbTop) or h / 2
+        paint()
+        drag()
+        track:SetScript("OnUpdate", function()
+            if IsMouseButtonDown("LeftButton") then drag() else release() end
+        end)
+    end)
+    track:SetScript("OnMouseUp", function(_, button)
+        if button == "LeftButton" then release() end
+    end)
+    track:SetScript("OnEnter", function() track.hovered = true; paint() end)
+    track:SetScript("OnLeave", function() track.hovered = nil; paint() end)
+    track:SetScript("OnHide", function() track.hovered = nil; release() end)
+
     s:EnableMouseWheel(true)
     s:SetScript("OnMouseWheel", function(self, delta)
-        local max = math.max(0, content:GetHeight() - self:GetHeight())
-        local v = math.min(max, math.max(0, self:GetVerticalScroll() - delta * 40))
-        self:SetVerticalScroll(v)
-        layout()
+        scrollTo(self:GetVerticalScroll() - delta * 40)
     end)
     s:SetScript("OnSizeChanged", function(self, w)
         content:SetWidth(math.max(1, w - 8))

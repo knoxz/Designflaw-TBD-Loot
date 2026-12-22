@@ -27,7 +27,8 @@ local function newObject(kind)
         SetHeight = function(self, v) self.h = v end,
         SetWidth = function(self, v) self.w = v end,
         SetSize = function(self, w, h) self.w, self.h = w, h end,
-        GetVerticalScroll = function() return 0 end,
+        GetVerticalScroll = function(self) return self.vscroll or 0 end,
+        SetVerticalScroll = function(self, v) self.vscroll = v end,
         HasFocus = function() return false end,
         IsEnabled = function(self) return self.enabled end,
         SetEnabled = function(self, v) self.enabled = v and true or false end,
@@ -1342,6 +1343,41 @@ assert(not ns.Store.TestMode() and ns.Store.Guild() == "TBD", "back to the real 
 assert(ns.Store.Log():Count() == realCount and #ns.Store.State().raidList == realRaids, "real log untouched")
 G.SlashCmdList.TBDLOOT("test drop 30001")
 assert(printed[#printed]:find(ns.L.TEST_ONLY, 1, true), "drop only in test mode")
+
+-- the scroll bar can be dragged and clicked (REQ-UI-26); the stub's track top is at 700
+do
+    local down = true
+    local oldDown = G.IsMouseButtonDown
+    G.IsMouseButtonDown = function() return down end
+    local s = ns.W.Scroll(G.UIParent)
+    local track = s.track
+    s:SetHeight(200)
+    s:SetContentHeight(100)
+    assert(not track.shown, "nothing to scroll: no bar")
+    s:SetContentHeight(1000) -- thumb 40 of 200, scroll range 800: 1 px of mouse = 5 px of content
+    assert(track.shown, "bar shown")
+    cursor[2] = 690 -- 10 px below the thumb's top edge
+    track.scripts.OnMouseDown(track, "LeftButton")
+    assert(s:GetVerticalScroll() == 0, "taking the thumb doesn't move it")
+    cursor[2] = 610
+    track.scripts.OnUpdate(track)
+    assert(math.abs(s:GetVerticalScroll() - 400) < 0.01, "dragged to the middle")
+    cursor[2] = 0
+    track.scripts.OnUpdate(track)
+    assert(s:GetVerticalScroll() == 800, "stops at the end")
+    track.scripts.OnMouseUp(track, "LeftButton")
+    assert(not track.scripts.OnUpdate, "released")
+    cursor[2] = 600 -- a click on the bar above the thumb: the thumb centres on the mouse
+    track.scripts.OnMouseDown(track, "LeftButton")
+    assert(math.abs(s:GetVerticalScroll() - 400) < 0.01, "click jumps there")
+    down = false
+    track.scripts.OnUpdate(track)
+    assert(not track.scripts.OnUpdate, "a missed mouse-up releases too")
+    s.scripts.OnMouseWheel(s, 1)
+    assert(math.abs(s:GetVerticalScroll() - 360) < 0.01, "the wheel still works")
+    G.IsMouseButtonDown = oldDown
+    cursor[1], cursor[2] = 0, 0
+end
 
 -- outsider (REQ-SYNC-13, -14, REQ-UI-14): the owner hands over to Bert, who removes me
 assert(ns.Store.Author("MEMBER_ADD", { players = { B } }))
