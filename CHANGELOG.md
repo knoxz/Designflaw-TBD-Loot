@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.0 (2026-12-28)
+
+- **Everyone must update.** Players on 1.5.1 or older no longer receive changes from updated players: no raid starts,
+  no loot, no BiS changes. The sync list shows them as "addon outdated".
+- Playing the same character on several PCs no longer causes forks in the log. Each PC now numbers its events
+  separately, also after a crash or with a copied WTF folder.
+- Existing forks repair themselves after the update. Until now only one of two events with the same number counted; now
+  both do, so roll-off results that had gone missing show up again.
+- Each drop and each trade is normally recorded once instead of by every officer's addon and the receiver's. Another
+  addon steps in only if that report is missing.
+- The Log tab groups repeated reports of the same drop or trade into one row ("5x"). Hover it to see who else reported
+  it, or click "Show repeats" to list every event.
+- After login the addon waits for missing data to arrive before you can make changes.
+
 ## 1.5.1 (2026-12-22)
 
 - Scroll bars now work with the mouse in every tab: drag the violet bar, or click above or below it to jump there.
