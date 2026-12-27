@@ -34,7 +34,7 @@ local function send(msg, prio)
     local guild = Store.Guild()
     if not guild or not IsInGuild() then return end
     msg.g = guild
-    msg.v = ns.PROTOCOL
+    msg.v = msg.v or ns.PROTOCOL
     local payload = encode(msg)
     Env.WhenChatFree(function() -- REQ-SYNC-21
         comm:SendCommMessage(PREFIX, payload, "GUILD", nil, prio or "NORMAL", function(_, sent, total)
@@ -78,6 +78,12 @@ end
 local function notePeer(sender, msg)
     Sync.peers[sender] = SL.NotePeer(Sync.peers[sender], msg, Env.Now()) -- REQ-SYNC-19
     Env.Fire("TBD_SYNC")
+end
+
+-- REQ-LOG-18: a peer with the same data for my stream proves that I can go on writing in it.
+local function confirmStream(msg)
+    local stream = Store.MyStream()
+    if stream and SL.ConfirmsStream(Store.Log(), stream, msg.c, msg.sum) then Store.ConfirmStream() end
 end
 
 -- REQ-SYNC-18: after the local log changed, tell the others the new state (coalesced, a few seconds later),
@@ -132,7 +138,10 @@ handlers.E = function(msg, sender)
     if counts and (counts.new > 0 or next(Sync.pending)) then
         Env.Debug(("got E from %s: %d new, %d known"):format(sender, counts.new, counts.dup))
     end
-    if next(Sync.pending) then SL.UpdatePending(Sync.pending, Store.Log(), GetTime()) end
+    if next(Sync.pending) then
+        SL.UpdatePending(Sync.pending, Store.Log(), GetTime())
+        if not next(Sync.pending) then Store.SetReady() end -- REQ-LOG-15: everything requested has arrived
+    end
 end
 
 handlers.S = function(msg, sender)
@@ -159,7 +168,8 @@ handlers.S = function(msg, sender)
             if Sync.replyToken == token then Sync.SendSummary() end
         end)
     end
-    if #plan.requests == 0 then Store.SetReady() end
+    if #plan.requests == 0 and not next(Sync.pending) then Store.SetReady() end -- REQ-LOG-15
+    confirmStream(msg)
     notePeer(sender, msg)
     if msg.c == c then Store.SetReady() end
     if #requests > 0 then Env.Fire("TBD_SYNC") end
@@ -167,6 +177,7 @@ end
 
 handlers.H = function(msg, sender) -- REQ-SYNC-18
     Env.Debug(("got H from %s: %s events"):format(sender, tostring(msg.cnt)))
+    confirmStream(msg)
     notePeer(sender, msg)
     if msg.c ~= (Store.Log():Checksum()) then healLater(sender) end
 end
@@ -205,8 +216,25 @@ end
 handlers.C = function(msg, sender) -- REQ-SYNC-18: any ping reply counts, whoever pinged
     if not serves(sender) then return end
     Env.Debug(("got C from %s: %s events"):format(sender, tostring(msg.cnt)))
+    confirmStream(msg)
     notePeer(sender, msg)
     if msg.c ~= (Store.Log():Checksum()) then healLater(sender) end
+end
+
+-- REQ-SYNC-22: a client on protocol 1 can't read our messages. Take its events, fetch the ones we lack, and show it as
+-- outdated; no healing, it couldn't follow.
+local function fromOld(msg, sender)
+    if msg.t == "E" then return handlers.E(msg, sender) end
+    if msg.t == "S" and SL.ValidSummary(msg.sum) then
+        for _, s in pairs(msg.sum) do
+            if s.n > 0 then Store.remoteHasLog = true end -- REQ-SYNC-14
+        end
+        local log = Store.Log()
+        for _, r in ipairs(SL.FilterRequests(Sync.pending, log, SL.PlanOld(log, msg.sum), GetTime())) do
+            send({ t = "R", v = 1, to = sender, a = r.a, f = r.f, u = r.u })
+        end
+    end
+    if msg.c ~= nil then notePeer(sender, msg) end
 end
 
 local function onComm(prefix, payload, channel, senderRaw)
@@ -223,15 +251,29 @@ local function onComm(prefix, payload, channel, senderRaw)
         return
     end
     local h = handlers[msg.t]
-    if h and Store.Log() then h(msg, sender) end
+    if not h or not Store.Log() then return end
+    if msg.v < 2 then return fromOld(msg, sender) end
+    h(msg, sender)
+end
+Sync.Receive = onComm
+
+-- REQ-LOG-15: without an answer authoring starts after 20 s; while requested events still arrive, up to 40 s later.
+local function readyFallback(tries)
+    if tries > 0 and Sync.Waiting() > 0 then
+        return C_Timer.After(5, function() readyFallback(tries - 1) end)
+    end
+    Store.SetReady()
 end
 
 function Sync.Start()
     Sync.started = true
     comm:RegisterComm(PREFIX, onComm)
     -- REQ-SYNC-02
-    C_Timer.After(10, Sync.SendSummary)
-    C_Timer.After(20, Store.SetReady) -- REQ-LOG-15 fallback without replies
+    C_Timer.After(10, function()
+        Sync.SendSummary()
+        Sync.Ping() -- everyone answers, so a peer with the same data confirms my stream (REQ-LOG-18)
+    end)
+    C_Timer.After(20, function() readyFallback(8) end)
     C_Timer.NewTicker(300, Sync.SendSummary)
 end
 

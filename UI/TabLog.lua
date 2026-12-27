@@ -1,9 +1,11 @@
 -- Audit log (REQ-UI-06): every event in global order, newest first, with verdicts and integrity issues.
+-- Repeated reports of one drop or trade share a row (REQ-UI-27).
 local _, ns = ...
 local Theme, W, Store, L, UI = ns.Theme, ns.W, ns.Store, ns.L, ns.UI
 
 local PAGE = 100
 local page = 1
+local showAll = false
 
 local function describe(ev)
     local d = ev.d
@@ -62,6 +64,11 @@ ns.UI.Describe = describe
 local function build(f)
     f.issues = W.Text(f, 12, "dim")
     f.issues:SetPoint("TOPLEFT")
+    f.all = W.Button(f, L.LOG_SHOW_ALL, 150, function() showAll = not showAll; page = 1; UI.Refresh() end)
+    f.all:SetPoint("TOPRIGHT", -150, 2)
+    f.issues:SetPoint("RIGHT", f.all, "LEFT", -8, 0)
+    f.issues:SetJustifyH("LEFT")
+    f.issues:SetWordWrap(true)
     f.prev = W.Button(f, L.PREV, 30, function() page = math.max(1, page - 1); UI.Refresh() end)
     f.prev:SetPoint("TOPRIGHT", -110, 2)
     f.next = W.Button(f, L.NEXT, 30, function() page = page + 1; UI.Refresh() end)
@@ -80,8 +87,14 @@ local function build(f)
             self.hover:Show()
             if not self.ev then return end
             GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-            GameTooltip:AddLine(self.ev.k .. "  " .. ns.Log.Id(self.ev.a, self.ev.n), 1, 1, 1)
+            GameTooltip:AddLine(self.ev.k .. "  " .. self.id, 1, 1, 1)
             GameTooltip:AddLine("lamport " .. self.ev.l .. "  hash " .. self.ev.h, 0.7, 0.7, 0.7)
+            if self.double then GameTooltip:AddLine(L.LOG_DOUBLE, 0.8, 0.8, 0.9, true) end
+            if self.also then
+                local names = {}
+                for i, e in ipairs(self.also) do names[i] = e.a end
+                GameTooltip:AddLine(L.LOG_ALSO:format(UI.Names(names)), 0.8, 0.8, 0.9, true)
+            end
             if self.flag then GameTooltip:AddLine(self.flag, 1, 0.4, 0.4) end
             if self.reason then GameTooltip:AddLine(self.reason, 1, 0.6, 0.4) end
             GameTooltip:Show()
@@ -90,12 +103,12 @@ local function build(f)
         W.ItemHover(row) -- items in the detail text; the row tooltip comes back after (REQ-UI-20)
     end, function(row, item)
         local ev, v = item.ev, item.verdict
-        row.ev, row.flag = ev, item.flag
+        row.ev, row.id, row.flag, row.double, row.also = ev, item.id, item.flag, item.double, item.also
         row.reason = v and not v.ok and v.reason or (v and v.note)
         row.time:SetText(UI.Time(ev.t))
         row.author:SetText(UI.Name(ev.a))
         row.kind:SetText(ev.k)
-        row.detail:SetText(describe(ev))
+        row.detail:SetText((item.also and Theme.Color("dim", (#item.also + 1) .. "x ") or "") .. describe(ev))
         local text
         if item.flag then
             text = Theme.Color("bad", item.flag)
@@ -119,22 +132,23 @@ local function refresh(f)
     end
     local S = Store.State()
     local issues, tampered = log:Issues()
-    local counts, flags = { fork = 0, chain = 0, gap = 0 }, {}
+    local counts, flags, doubles = { fork = 0, chain = 0, gap = 0 }, {}, {}
     for _, i in ipairs(issues) do
         counts[i.kind] = counts[i.kind] + 1
-        if i.kind ~= "gap" then flags[i.id] = i.kind end
+        if i.kind == "chain" then flags[i.id] = i.kind elseif i.kind == "fork" then doubles[i.id] = true end
     end
-    f.issues:SetText(L.LOG_ISSUES:format(counts.fork, counts.chain, counts.gap, tampered))
-    local sorted = log:Sorted()
+    f.issues:SetText(L.LOG_ISSUES:format(counts.chain, counts.gap, tampered, counts.fork))
+    f.all.text:SetText(showAll and L.LOG_SHOW_GROUPED or L.LOG_SHOW_ALL)
+    local sorted = ns.Query.LogRows(log:Sorted(), S.verdicts, showAll)
     local pages = math.max(1, math.ceil(#sorted / PAGE))
     page = math.min(page, pages)
     f.page:SetText(L.PAGE:format(page, pages))
     local data = {}
     local first = #sorted - (page - 1) * PAGE
     for i = first, math.max(1, first - PAGE + 1), -1 do
-        local ev = sorted[i]
-        local id = ns.Log.Id(ev.a, ev.n)
-        data[#data + 1] = { ev = ev, verdict = S.verdicts[id], flag = flags[id] }
+        local r = sorted[i]
+        data[#data + 1] = { ev = r.ev, id = r.id, also = r.also, verdict = S.verdicts[r.id], flag = flags[r.id],
+            double = doubles[ns.Log.IdOf(r.ev)] }
     end
     f.list:SetData(data)
 end

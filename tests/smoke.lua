@@ -312,7 +312,7 @@ do
 end
 -- roster members (REQ-ROLE-10, REQ-RAID-14, REQ-UI-03, -13): not a member yet, so no list
 local denied = assert(ns.Store.Author("BIS_ADD", { item = 19019 }))
-assert(ns.Store.State().verdicts[ns.Log.Id(denied.a, denied.n)].reason == "not on roster", "non-member can't list")
+assert(ns.Store.State().verdicts[ns.Log.IdOf(denied)].reason == "not on roster", "non-member can't list")
 ns.UI.Show("bis")
 assert(ns.UI.pages.bis.frame.notice.text == ns.L.NOT_MEMBER_BIS and not ns.UI.pages.bis.frame.add.enabled, "bis notice")
 ns.UI.Show("roster")
@@ -1379,6 +1379,118 @@ do
     cursor[1], cursor[2] = 0, 0
 end
 
+-- one report per drop and trade, own streams, clients on protocol 1 (REQ-ITEM-23, -24, REQ-LOG-18, REQ-SYNC-22, REQ-UI-27)
+do
+    local Store, me = ns.Store, ns.Env.Me()
+    local function state() return Store.State() end
+    if state().activeRaid then assert(Store.Author("RAID_CLOSE", { raid = state().activeRaid })) end
+    ns.Raid.Start()
+    local rid = state().activeRaid
+    assert(rid and rid:find("^Design Paws~%x+#%d+$"), "my events are numbered in my own stream: " .. tostring(rid))
+    local peer = ns.Log.New({})
+    for _, ev in ipairs(Store.Log():Sorted()) do peer:Add(ev) end
+
+    local later, realAfter = {}, G.C_Timer.After
+    G.C_Timer.After = function(_, fn) later[#later + 1] = fn end
+    local function flush()
+        local list = later
+        later = {}
+        for _, fn in ipairs(list) do fn() end
+    end
+    local function loot(item) fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: |cffa335ee|Hitem:" .. item .. "::::|h[X]|h|r.") end
+    local function reports(item)
+        local n = 0
+        for _, ev in ipairs(Store.Log():Sorted()) do if ev.k == "LOOT_RECEIVE" and ev.d.item == item then n = n + 1 end end
+        return n
+    end
+    loot(33001)
+    assert(reports(33001) == 0, "waits for its turn")
+    Store.Ingest({ peer:Create(B, "LOOT_RECEIVE", { raid = rid, item = 33001, player = me, seq = 1, how = "loot" }, ns.Env.Now(), "b1") })
+    flush()
+    assert(reports(33001) == 1, "someone else reported it: no second report")
+    loot(33002)
+    flush()
+    assert(reports(33002) == 1, "nobody did: I report")
+
+    -- a trade as p2: only when p1's event doesn't arrive
+    local realUnit, realLink = ns.Env.UnitCanonical, G.GetTradePlayerItemLink
+    ns.Env.UnitCanonical = function(unit) if unit == "NPC" then return B end return realUnit(unit) end
+    local function trades(item)
+        local n = 0
+        for _, ev in ipairs(Store.Log():Sorted()) do if ev.k == "TRADE" and ev.d.i2[1] == item then n = n + 1 end end
+        return n
+    end
+    local function trade(item)
+        G.GetTradePlayerItemLink = function(i) return i == 1 and "|cffa335ee|Hitem:" .. item .. "::::|h[X]|h|r" or nil end
+        fire("TRADE_SHOW"); fire("TRADE_ACCEPT_UPDATE", 1, 1); fire("UI_INFO_MESSAGE", 0, G.ERR_TRADE_COMPLETE)
+    end
+    trade(33001)
+    assert(trades(33001) == 0, "p2 waits")
+    Store.Ingest({ peer:Create(B, "TRADE", { p1 = B, p2 = me, i1 = {}, i2 = { 33001 } }, ns.Env.Now(), "b1") })
+    flush()
+    assert(trades(33001) == 1, "p1 recorded it")
+    trade(33002)
+    flush()
+    assert(trades(33002) == 1, "p1 did not: p2 records it")
+    ns.Env.UnitCanonical, G.GetTradePlayerItemLink = realUnit, realLink
+    G.C_Timer.After = realAfter
+
+    -- repeated reports share a row in the Log tab until "Show repeats"
+    assert(Store.Author("LOOT_RECEIVE", { raid = rid, item = 33001, player = me, seq = 1, how = "loot" }))
+    ns.UI.Show("log")
+    local lf = ns.UI.pages.log.frame
+    local function rows33001()
+        local n, also = 0, nil
+        for _, r in ipairs(lf.list.rows) do
+            if r.shown and r.ev and r.ev.k == "LOOT_RECEIVE" and r.ev.d.item == 33001 then n, also = n + 1, r.also or also end
+        end
+        return n, also
+    end
+    local n, also = rows33001()
+    assert(n == 1 and #also == 1, "one row for both reports: " .. n)
+    click(lf.all)
+    assert(rows33001() == 2, "every report")
+    click(lf.all)
+
+    -- protocol 1: its events are taken, it is shown as outdated, and it isn't sent a summary
+    local before = Store.Log():Count()
+    local old = peer:Create(B, "BENCH", { raid = rid, player = B }, ns.Env.Now())
+    local msg
+    local AS = LibStub("AceSerializer-3.0")
+    local realDe, realLib = AS.Deserialize, {}
+    AS.Deserialize = function() return true, msg end
+    local LD = LibStub("LibDeflate")
+    for _, k in ipairs({ "DecodeForWoWAddonChannel", "DecompressDeflate" }) do
+        realLib[k] = LD[k]
+        LD[k] = function() return "x" end
+    end
+    msg = { t = "E", v = 1, g = Store.Guild(), evs = { old } }
+    ns.Sync.Receive("TBDLoot", "x", "GUILD", "Bert-Beta")
+    assert(Store.Log():Count() == before + 1, "event from an old client taken")
+    local count = #sent
+    msg = { t = "H", v = 1, g = Store.Guild(), c = "zzz", cnt = 3, ver = "1.5.1" }
+    ns.Sync.Receive("TBDLoot", "x", "GUILD", "Bert-Beta")
+    assert(ns.Sync.peers[B].old and #sent == count, "outdated, nothing sent")
+
+    -- the next login: my stream goes on only after a peer confirmed it
+    local rt, key = Store.Runtime(), Store.Guild()
+    local token = rt.streams[me]
+    Store.streamSafe[key] = nil
+    msg = { t = "H", v = 2, g = key, c = (Store.Log():Checksum()), cnt = 3 }
+    ns.Sync.Receive("TBDLoot", "x", "GUILD", "Bert-Beta")
+    assert(Store.streamSafe[key], "same checksum confirms")
+    Store.Author("RAID_ATTENDANCE", { raid = rid, counts = true })
+    assert(rt.streams[me] == token, "same stream")
+    Store.streamSafe[key] = nil
+    Store.Author("RAID_ATTENDANCE", { raid = rid, counts = true })
+    assert(rt.streams[me] ~= token, "not confirmed: a new stream")
+    AS.Deserialize = realDe
+    for k, fn in pairs(realLib) do LD[k] = fn end
+    ns.Sync.peers = {}
+    assert(#Store.Log():Issues() == 0, "no double numbers, breaks or gaps")
+    assert(Store.Author("RAID_CLOSE", { raid = rid }))
+end
+
 -- outsider (REQ-SYNC-13, -14, REQ-UI-14): the owner hands over to Bert, who removes me
 assert(ns.Store.Author("MEMBER_ADD", { players = { B } }))
 assert(ns.Store.Author("OFFICER_ADD", { player = B }))
@@ -1399,6 +1511,6 @@ assert(ns.Store.Author("BIS_ADD", { item = 1 }) == nil, "outsiders author nothin
 local events = ns.Store.Log():Count()
 fire("PLAYER_LOGOUT")
 local gdb = G.TBDLootDB.guilds.TBD
-assert(next(gdb.log) == nil and gdb.runtime.outsider == true, "outsider keeps no log")
+assert(next(gdb.log) == nil and gdb.runtime.outsider == true and gdb.runtime.streams == nil, "outsider keeps no log")
 print(("smoke ok: %d events, %d messages, %d chat lines"):format(events, #sent, #printed))
 return 0

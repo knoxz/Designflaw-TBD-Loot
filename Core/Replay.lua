@@ -18,7 +18,7 @@ local function fresh(verdicts)
         copies = {},          -- [key] = { key, item, holder, receiver, phase, raid, t, wanted, assignedBy, addedBy, fixedBy, via }
         trades = {},          -- applied trades, for pairing duplicates
         members = {},         -- [player] = true: roster members (REQ-ROLE-10)
-        verdicts = verdicts or {}, -- [eventId] = { ok, reason, invalid }
+        verdicts = verdicts or {}, -- [eventId] = { ok, reason, invalid, note, dup = id of the event it repeats }
         count = 0,
     }
 end
@@ -482,9 +482,9 @@ local function wantedBy(S, item)
     return out
 end
 
-local function newCopy(S, key, d, t, phase, via)
+local function newCopy(S, key, d, t, phase, via, id)
     local copy = {
-        key = key, item = d.item, holder = d.player, receiver = d.player, phase = phase, raid = d.raid,
+        key = key, src = id, item = d.item, holder = d.player, receiver = d.player, phase = phase, raid = d.raid,
         t = t, wanted = wantedBy(S, d.item), via = via,
     }
     S.copies[key] = copy
@@ -492,7 +492,7 @@ local function newCopy(S, key, d, t, phase, via)
 end
 
 local function lootApply(assign)
-    return function(S, ev)
+    return function(S, ev, id)
         if assign and not isStaff(S, ev.a) then return "officer only" end
         local d = ev.d
         if assign and d.hold and d.player ~= ev.a then return "hold for self only" end -- REQ-LOOT-25
@@ -502,8 +502,9 @@ local function lootApply(assign)
         if not inRaidWindow(raid, ev.t) then return "outside raid time" end
         local key = Replay.CopyKey(d.raid, d.item, d.player, d.seq)
         local copy = S.copies[key]
+        local known = copy and not assign and copy.src
         if not copy then
-            copy = newCopy(S, key, d, ev.t, S.phase.n, d.how or "loot")
+            copy = newCopy(S, key, d, ev.t, S.phase.n, d.how or "loot", id)
             step(copy, { k = "drop", t = ev.t, p = d.player, how = assign and "master" or (d.how or "loot"),
                 by = assign and ev.a or nil })
         elseif assign and copy.history and copy.history[1] and copy.history[1].k == "drop" then
@@ -517,6 +518,7 @@ local function lootApply(assign)
             step(copy, { k = "hold", t = ev.t, p = copy.holder })
         end
         deSettle(S, copy, ev.t)
+        if known then return nil, "already recorded", known end -- REQ-ITEM-23
     end
 end
 K.LOOT_RECEIVE = { check = lootCheck, apply = lootApply(false) }
@@ -586,7 +588,7 @@ K.DISENCHANT = {
 -- REQ-ITEM-18: officer records a missed drop; lowest free seq so a late automatic report merges.
 K.LOOT_ADD = {
     check = function(d) return isRaidId(d.raid) and isItem(d.item) and isName(d.player) end,
-    apply = function(S, ev)
+    apply = function(S, ev, id)
         if not isStaff(S, ev.a) then return "officer only" end
         local d = ev.d
         local raid = S.raids[d.raid]
@@ -594,7 +596,7 @@ K.LOOT_ADD = {
         if raid.deleted then return "raid deleted" end -- REQ-RAID-15
         local seq = 1
         while S.copies[Replay.CopyKey(d.raid, d.item, d.player, seq)] do seq = seq + 1 end
-        local copy = newCopy(S, Replay.CopyKey(d.raid, d.item, d.player, seq), d, ev.t, raid.phase, "manual")
+        local copy = newCopy(S, Replay.CopyKey(d.raid, d.item, d.player, seq), d, ev.t, raid.phase, "manual", id)
         copy.addedBy = ev.a
         step(copy, { k = "drop", t = ev.t, p = d.player, how = "manual", by = ev.a })
         deSettle(S, copy, ev.t)
@@ -641,7 +643,7 @@ K.TRADE = {
         for _, tr in ipairs(S.trades) do -- REQ-ITEM-07
             if tr.sig == sig and not tr.paired and tr.author ~= ev.a and math.abs(tr.t - ev.t) <= Rules.TRADE_PAIR then
                 tr.paired = id
-                return nil, "duplicate of " .. tr.id
+                return nil, "duplicate of " .. tr.id, tr.id
             end
         end
         local moved = {}
@@ -677,9 +679,8 @@ K.PHASE_START = {
 
 Replay.KINDS = K
 
--- Apply one event to S. Returns S (possibly a new table after a roster delete).
-function Replay.Step(S, ev)
-    local id = ns.Log.Id(ev.a, ev.n)
+-- Apply one event to S under this id. Returns S (possibly a new table after a roster delete).
+function Replay.Step(S, ev, id)
     S.count = S.count + 1
     local h = K[ev.k]
     if not h or not h.check(ev.d) then
@@ -690,7 +691,7 @@ function Replay.Step(S, ev)
         S.verdicts[id] = { ok = false, reason = "no roster" }
         return S
     end
-    local ok, reason, note = pcall(h.apply, S, ev, id)
+    local ok, reason, note, dup = pcall(h.apply, S, ev, id)
     if not ok then
         S.verdicts[id] = { ok = false, invalid = true, reason = "error: " .. tostring(reason) }
     elseif reason == "reset" then -- ROSTER_DELETE
@@ -701,13 +702,13 @@ function Replay.Step(S, ev)
     elseif reason then
         S.verdicts[id] = { ok = false, reason = reason }
     else
-        S.verdicts[id] = { ok = true, note = note }
+        S.verdicts[id] = { ok = true, note = note, dup = dup }
     end
     return S
 end
 
 function Replay.Run(sorted)
-    local S = fresh()
-    for i = 1, #sorted do S = Replay.Step(S, sorted[i]) end
+    local S, ids = fresh(), ns.Log.Ids(sorted)
+    for i = 1, #sorted do S = Replay.Step(S, sorted[i], ids[sorted[i]]) end
     return S
 end

@@ -42,7 +42,7 @@ function T.World(startT)
         return ev
     end
     function w:state() return ns.Replay.Run(self.log:Sorted()) end
-    function w:verdict(ev) return self:state().verdicts[ns.Log.Id(ev.a, ev.n)] end
+    function w:verdict(ev) return self:state().verdicts[ns.Log.IdOf(ev)] end
     function w:okay(ev) local v = self:verdict(ev); return v and v.ok end
     return w
 end

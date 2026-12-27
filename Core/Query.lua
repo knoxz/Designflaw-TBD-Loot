@@ -391,3 +391,41 @@ function Q.Holdings(S, player)
     table.sort(out, function(a, b) return a.key < b.key end)
     return out
 end
+
+-- REQ-ITEM-23: seconds to wait before reporting that `receiver` got an item. The master looter's LOOT_ASSIGN comes at
+-- once, then the receiver, then one owner/officer after the other. staff: sorted names.
+function Q.ReportDelay(staff, me, receiver)
+    if me == receiver then return 1 end
+    for i, name in ipairs(staff) do
+        if name == me then return 1 + i end
+    end
+    return 2 + #staff
+end
+
+-- REQ-ITEM-24: has the other side recorded this trade, completed at time t?
+function Q.TradeKnown(S, d, me, t)
+    local sig = ns.Replay.TradeSignature(d)
+    for _, tr in ipairs(S.trades) do
+        if tr.sig == sig and tr.author ~= me and math.abs(tr.t - t) <= 10 then return true end
+    end
+    return false
+end
+
+-- REQ-UI-27: the Log tab's rows in log order: { ev, id, also = { events that only repeat this one } or nil }.
+-- all: a row for every event instead.
+function Q.LogRows(sorted, verdicts, all)
+    local ids, rows, byId = ns.Log.Ids(sorted), {}, {}
+    for _, ev in ipairs(sorted) do
+        local id = ids[ev]
+        local v = verdicts[id]
+        local first = not all and v and v.dup and byId[v.dup]
+        if first then
+            first.also = first.also or {}
+            first.also[#first.also + 1] = ev
+        else
+            local row = { ev = ev, id = id }
+            rows[#rows + 1], byId[id] = row, row
+        end
+    end
+    return rows
+end

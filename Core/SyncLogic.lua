@@ -39,6 +39,25 @@ function SyncLogic.Plan(log, remote)
     return out
 end
 
+-- REQ-SYNC-22: what to fetch from a client on protocol 1. It knows only streams without a token, and its digests
+-- ignore counters used twice, so only a higher counter says that something is missing.
+function SyncLogic.PlanOld(log, remote)
+    local out = {}
+    for _, r in ipairs(SyncLogic.Plan(log, remote).requests) do
+        if r.u > (log:AuthorState(r.a)) then out[#out + 1] = r end
+    end
+    return out
+end
+
+-- REQ-LOG-18: does a peer's message prove that my stream has no events I lack? c: its checksum, sum: its summary.
+function SyncLogic.ConfirmsStream(log, stream, c, sum)
+    if c == (log:Checksum()) then return true end
+    local r = validSummary(sum) and sum[stream]
+    if not r or r.n == 0 then return false end
+    local n, d = log:AuthorState(stream)
+    return r.n == n and r.d == d
+end
+
 -- The events to send for a request, in batches (REQ-SYNC-05).
 function SyncLogic.Answer(log, a, f, u)
     if not (U.IsName(a) and U.IsPosInt(f) and U.IsPosInt(u)) or u < f then return {} end
@@ -120,7 +139,7 @@ end
 -- opts: now, maxAge (seconds a peer counts as online after its last message), serves(name) -> bool,
 -- online(name) -> true / false / nil (nil: not known, e.g. guild roster not loaded).
 -- Returns { list = { { name, state, ver, cnt, diff, wait, heard, still, receiving } } sorted by name, online = n, same = k };
--- state: "same", "behind" (they lack events I have), "ahead" (I lack theirs), "differs" (same count, other data).
+-- state: "same", "old" (addon too old to sync), "behind" (they lack events I have), "ahead" (I lack theirs), "differs" (same count, other data).
 -- diff = their count - mine; wait = requested events they still wait for; heard = seconds since their last message;
 -- still = seconds their count has not moved; receiving = they wait for events and their count moved lately.
 function SyncLogic.PeerStatus(peers, mine, opts)
@@ -133,7 +152,9 @@ function SyncLogic.PeerStatus(peers, mine, opts)
         if fresh and p.c ~= nil then
             local state
             local counted = type(p.cnt) == "number" and type(mine.cnt) == "number"
-            if p.c == mine.c then
+            if p.old then
+                state = "old" -- REQ-SYNC-22: it can't follow until it updates
+            elseif p.c == mine.c then
                 state = "same"
             elseif counted and p.cnt ~= mine.cnt then
                 state = p.cnt < mine.cnt and "behind" or "ahead"
@@ -148,7 +169,7 @@ function SyncLogic.PeerStatus(peers, mine, opts)
                 name = name, state = state, ver = p.ver,
                 cnt = counted and p.cnt or nil, diff = counted and (p.cnt - mine.cnt) or nil,
                 wait = wait, heard = opts.now - p.at, still = still,
-                receiving = state ~= "same" and wait > 0 and still < SyncLogic.STALL,
+                receiving = state ~= "same" and state ~= "old" and wait > 0 and still < SyncLogic.STALL,
             }
         end
     end
@@ -160,7 +181,7 @@ function SyncLogic.NotePeer(old, msg, now)
     local moved = not old or old.cnt ~= msg.cnt
     return {
         c = msg.c, cnt = msg.cnt, w = msg.w, at = now,
-        ver = msg.ver or (old and old.ver),
+        ver = msg.ver or (old and old.ver), old = type(msg.v) == "number" and msg.v < 2 or nil,
         movedAt = moved and now or old.movedAt or old.at,
     }
 end

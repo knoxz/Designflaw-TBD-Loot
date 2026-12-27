@@ -172,7 +172,15 @@ local function commit()
     else
         d = { p1 = t.partner, p2 = me, i1 = t.theirs, i2 = t.mine }
     end
-    Store.Author("TRADE", d)
+    if me == d.p1 then
+        Store.Author("TRADE", d)
+        return
+    end
+    -- REQ-ITEM-24: p1 records it; I do only if p1's event doesn't arrive
+    local at, guild = Env.Now(), Store.Guild()
+    C_Timer.After(3, function()
+        if Store.Guild() == guild and not Q.TradeKnown(Store.State(), d, me, at) then Store.Author("TRADE", d) end
+    end)
 end
 
 Env.On("UI_INFO_MESSAGE", function(_, _, message)

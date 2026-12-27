@@ -205,3 +205,44 @@ T.add("REQ-SYNC-18", "heal a differing peer, but not while it is catching up", f
     T.eq(SL.ShouldHeal(before, { c = "x", cnt = 140 }, "x"), false, "caught up")
     T.eq(SL.ShouldHeal(nil, nil, "x"), false)
 end)
+
+T.add("REQ-LOG-18", "which messages confirm my stream", function()
+    local mine, peer = Log.New({}), Log.New({})
+    local key = Log.StreamKey(A, "a1")
+    for i = 1, 2 do peer:Add(mine:Create(A, "BIS_ADD", { item = i }, i, "a1")) end
+    T.eq(SL.ConfirmsStream(mine, key, (peer:Checksum()), nil), true, "same checksum")
+    peer:Create(B, "BIS_ADD", { item = 9 }, 9, "b1")
+    T.eq(SL.ConfirmsStream(mine, key, (peer:Checksum()), nil), false)
+    T.eq(SL.ConfirmsStream(mine, key, "x", peer:Summary()), true, "same events in my stream")
+    -- after a crash the others have an event that my saved data lacks
+    peer:Create(A, "BIS_ADD", { item = 3 }, 10, "a1")
+    T.eq(SL.ConfirmsStream(mine, key, "x", peer:Summary()), false)
+    converge({ peer, mine })
+    T.eq(SL.ConfirmsStream(mine, key, "x", peer:Summary()), true, "fetched: safe again")
+    T.eq(SL.ConfirmsStream(mine, key, "x", { [B] = { n = 1, d = "y" } }), false, "peer doesn't know my stream")
+end)
+
+T.add("REQ-SYNC-04 REQ-LOG-08", "clients that each lack one event of a double number notice and exchange it", function()
+    local function first(item)
+        local log = Log.New({})
+        log:Create(A, "BIS_ADD", { item = item }, 1)
+        return log
+    end
+    local a, b, both = first(1), first(2), first(1)
+    both:Add(b:Get(A .. "#1"))
+    local plain = b:Get(A .. "#1").h < a:Get(A .. "#1").h and b or a -- has the event that also gets the plain id
+    T.ok(plain:Checksum() ~= both:Checksum(), "the difference shows in the checksum")
+    converge({ both, a, b })
+    T.eq(a:Checksum(), both:Checksum()); T.eq(b:Checksum(), both:Checksum()); T.eq(a:Count(), 2)
+end)
+
+T.add("REQ-SYNC-22", "a client on protocol 1: fetch what is missing, ignore other differences, show it as outdated", function()
+    local new, old = Log.New({}), Log.New({})
+    for i = 1, 3 do old:Create(A, "BIS_ADD", { item = i }, i) end
+    new:Add(old:Get(A .. "#1"))
+    T.same(SL.PlanOld(new, old:Summary()), { { a = A, f = 2, u = 3 } })
+    T.eq(#SL.PlanOld(new, { [A] = { n = 1, d = "other" } }), 0, "no endless requests for a different digest")
+    local peers = { [A] = SL.NotePeer(nil, { v = 1, c = "x", cnt = 5, w = 3 }, 10) }
+    local r = SL.PeerStatus(peers, { c = "x", cnt = 5 }, { now = 10, maxAge = 60 })
+    T.eq(r.list[1].state, "old"); T.eq(r.same, 0); T.eq(r.list[1].receiving, false)
+end)

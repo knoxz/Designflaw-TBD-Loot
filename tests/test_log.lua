@@ -71,7 +71,7 @@ T.add("REQ-LOG-07", "a wrong previous hash is a chain break, but kept", function
     T.eq(#issues, 1); T.eq(issues[1].kind, "chain"); T.eq(issues[1].id, "Anna Alpha#2")
 end)
 
-T.add("REQ-LOG-08", "forks: both kept, lowest hash used, same on every client", function()
+T.add("REQ-LOG-08", "a counter used twice: both events kept, same on every client", function()
     local x = seal({ a = "Anna Alpha", n = 1, l = 1, t = 1, p = "", k = "BIS_ADD", d = { item = 1 } })
     local y = seal({ a = "Anna Alpha", n = 1, l = 1, t = 1, p = "", k = "BIS_ADD", d = { item = 2 } })
     local a, b = newLog(), newLog()
@@ -84,6 +84,71 @@ T.add("REQ-LOG-08", "forks: both kept, lowest hash used, same on every client", 
     local issues = a:Issues()
     T.eq(issues[1].kind, "fork")
     T.eq(#a:Range("Anna Alpha", 1, 1), 2)
+end)
+
+T.add("REQ-LOG-08", "both events of a counter used twice take effect, whatever order they arrived in", function()
+    local w = T.World()
+    T.Roster(w, nil, { "Anna Alpha", "Bert Beta" })
+    -- two PCs with the same old log: both write counter 1
+    local function pc(item)
+        local log = newLog()
+        for _, ev in ipairs(w.log:Sorted()) do log:Add(ev) end
+        return log, log:Create("Anna Alpha", "BIS_ADD", { item = item }, w.t + 60)
+    end
+    local a, x = pc(10)
+    local b, y = pc(11)
+    T.eq(a:Add(y), "fork"); T.eq(b:Add(x), "fork")
+    T.eq(a:Checksum(), b:Checksum())
+    T.eq(a:Count(), 5)
+    local s = ns.Replay.Run(a:Sorted())
+    T.eq(ns.Codec.Encode(s), ns.Codec.Encode(ns.Replay.Run(b:Sorted())))
+    T.ok(s.lists["Anna Alpha"].items[10] and s.lists["Anna Alpha"].items[11], "nothing lost")
+    -- the lower hash has the plain id; saved data loaded again gives the same log
+    local low, high = x, y
+    if y.h < x.h then low, high = y, x end
+    T.ok(s.verdicts["Anna Alpha#1"] and s.verdicts["Anna Alpha#1~" .. high.h], "each has its own verdict")
+    T.eq(a:Get("Anna Alpha#1").h, low.h)
+    local saved = Log.New(ns.U.CopyData(a.store))
+    T.eq(saved:Count(), 5); T.eq(saved:Checksum(), a:Checksum())
+end)
+
+T.add("REQ-LOG-17", "two PCs of one player never use the same number", function()
+    local A, now = "Anna Alpha", 1700000000
+    local pc1, pc2, s1, s2 = newLog(), newLog(), {}, {}
+    pc1:Create(A, "BIS_ADD", { item = 1 }, now) -- from before 1.6
+    pc2:Add(pc1:Get(A .. "#1"))
+    local function write(log, streams, item, t)
+        return log:Create(A, "BIS_ADD", { item = item }, t, log:PickStream(streams, A, true, t))
+    end
+    -- neither PC has seen what the other wrote
+    for i = 1, 3 do write(pc1, s1, 10 + i, now + i) end
+    for i = 1, 3 do write(pc2, s2, 20 + i, now + 100 + i) end
+    for _, ev in ipairs(pc1:Sorted()) do pc2:Add(ev) end
+    for _, ev in ipairs(pc2:Sorted()) do pc1:Add(ev) end
+    T.eq(pc1:Count(), 7); T.eq(pc1:Checksum(), pc2:Checksum())
+    T.eq(#pc1:Issues(), 0, "no double number, no chain break")
+    T.eq(ns.U.Count(pc1:Summary()), 3)
+end)
+
+T.add("REQ-LOG-17", "the stream is part of the hash and of the order; bad tokens and names are malformed", function()
+    local log = newLog()
+    local e = log:Create("Anna Alpha", "BIS_ADD", { item = 1 }, 5, "ab12")
+    T.eq(Log.IdOf(e), "Anna Alpha~ab12#1")
+    local bad = ns.U.CopyData(e); bad.s = "ab13"
+    T.eq(newLog():Add(bad), "tampered")
+    bad.s = "x|y"; T.eq(newLog():Add(bad), "malformed")
+    T.eq(newLog():Add(seal({ a = "Anna~ab12", n = 1, l = 1, t = 1, p = "", k = "X", d = {} })), "malformed")
+end)
+
+T.add("REQ-LOG-18", "a stream goes on only while it is safe", function()
+    local A, log, streams = "Anna Alpha", newLog(), {}
+    local first = log:PickStream(streams, A, false, 1000)
+    log:Create(A, "BIS_ADD", { item = 1 }, 1000, first)
+    T.eq(log:PickStream(streams, A, true, 2000), first, "same session, /reload or confirmed")
+    local second = log:PickStream(streams, A, false, 2000)
+    T.ok(second ~= first, "login without confirmation: a new stream")
+    log:Create(A, "BIS_ADD", { item = 2 }, 2000, second)
+    T.ok(log:PickStream({}, A, true, 2000) ~= second, "never a stream that has events already")
 end)
 
 T.add("REQ-LOG-09 REQ-LOG-01", "known events are ignored; nothing is removed", function()

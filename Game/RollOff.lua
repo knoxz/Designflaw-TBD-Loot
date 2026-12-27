@@ -174,7 +174,7 @@ function RollOff.Finish(cancel)
                 Env.SayGroup(L.RO_TIE:format(link(ro.item), names(res.tied), LR.WinnerRolls(res.rolls, res.tied)[1].r))
             end
             local ev = Store.Author("ROLL_RESULT", LR.ResultEvent(ro, raid.id, ro.replaces))
-            ro.event = ev and ns.Log.Id(ev.a, ev.n)
+            ro.event = ev and ns.Log.IdOf(ev)
             if de and not res.tie and #res.winners < ro.count and restToDisenchanter(ro, raid) > 0 then
                 Env.SayGroup(L.DE_REST:format(link(ro.item), de))
             end

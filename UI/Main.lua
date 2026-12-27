@@ -263,7 +263,7 @@ end
 function UI.IsShown() return frame and frame:IsShown() end
 
 -- REQ-SYNC-17: one line on how this client compares with the other online addon users; no checksums.
-local STATE_COLOR = { same = "good", behind = "warn", ahead = "warn", differs = "bad" }
+local STATE_COLOR = { same = "good", behind = "warn", ahead = "warn", differs = "bad", old = "bad" }
 
 UI.SYNC_COLOR = STATE_COLOR
 
@@ -286,7 +286,7 @@ function UI.SyncDetail(p)
     elseif p.state == "differs" then
         parts[1] = L.SYNC_D_differs
     end
-    if p.state ~= "same" then
+    if p.state ~= "same" and p.state ~= "old" then
         if p.receiving then
             parts[#parts + 1] = Theme.Color("good", L.SYNC_RECEIVING:format(p.wait))
         else
@@ -327,11 +327,14 @@ function UI.SyncTooltip(owner)
         GameTooltip:AddLine(L.SYNC_TIP_ALONE, 0.8, 0.8, 0.9, true)
     else
         local text = Theme.C.text
+        local old = false
         for _, p in ipairs(st.list) do
+            old = old or p.state == "old"
             local state = Theme.Color(STATE_COLOR[p.state], L["SYNC_STATE_" .. p.state])
             GameTooltip:AddDoubleLine(UI.Name(p.name), state, text[1], text[2], text[3])
             if staff then GameTooltip:AddLine("   " .. UI.SyncDetail(p), 0.7, 0.7, 0.8) end
         end
+        if old then GameTooltip:AddLine(L.SYNC_TIP_OLD, 1, 0.6, 0.4, true) end -- REQ-SYNC-22
         if st.same < st.online then GameTooltip:AddLine(L.SYNC_TIP_HINT, 0.6, 0.6, 0.7, true) end
     end
     GameTooltip:Show()

@@ -237,3 +237,43 @@ T.add("REQ-ITEM-22", "a copy's history: drop, hold, trade, correction, disenchan
     local add = w:state().copies[ns.Replay.CopyKey(rid, 7, A, 1)].history[1]
     T.same({ add.how, add.by }, { "manual", O })
 end)
+
+T.add("REQ-ITEM-23 REQ-UI-27", "repeated reports of a drop count once and share a row in the log", function()
+    local w = T.World()
+    T.Roster(w)
+    local raid = Id(T.OFFICER, 1)
+    w:ev(T.OFFICER, "RAID_START")
+    local d = { raid = raid, item = 10, player = "Anna Alpha", seq = 1 }
+    local e1 = w:ev("Anna Alpha", "LOOT_RECEIVE", d)
+    local e2 = w:ev(T.OFFICER, "LOOT_RECEIVE", d)
+    local e3 = w:ev(T.OWNER, "LOOT_RECEIVE", d)
+    T.eq(w:verdict(e1).dup, nil)
+    T.eq(w:verdict(e2).dup, ns.Log.IdOf(e1)); T.eq(w:verdict(e3).dup, ns.Log.IdOf(e1))
+    d.seq = 2
+    T.eq(w:verdict(w:ev(T.OFFICER, "LOOT_RECEIVE", d)).dup, nil, "a second copy is its own drop")
+    local sorted, verdicts = w.log:Sorted(), w:state().verdicts
+    T.eq(#Q.LogRows(sorted, verdicts, true), #sorted)
+    local rows = Q.LogRows(sorted, verdicts)
+    T.eq(#rows, #sorted - 2)
+    T.eq(rows[#rows - 1].ev, e1); T.eq(#rows[#rows - 1].also, 2)
+end)
+
+T.add("REQ-ITEM-23", "reporting order: receiver, then staff one after the other", function()
+    local staff = { "Olga Owner", "Otto Officer" }
+    T.eq(Q.ReportDelay(staff, "Anna Alpha", "Anna Alpha"), 1)
+    T.eq(Q.ReportDelay(staff, "Otto Officer", "Otto Officer"), 1)
+    T.eq(Q.ReportDelay(staff, "Olga Owner", "Anna Alpha"), 2)
+    T.eq(Q.ReportDelay(staff, "Otto Officer", "Anna Alpha"), 3)
+end)
+
+T.add("REQ-ITEM-24", "the second party sees that a trade is recorded", function()
+    local w = T.World()
+    T.Roster(w)
+    local d = { p1 = "Anna Alpha", p2 = "Bert Beta", i1 = { 10 }, i2 = {} }
+    T.eq(Q.TradeKnown(w:state(), d, "Bert Beta", w.t), false)
+    w:ev("Anna Alpha", "TRADE", d)
+    T.eq(Q.TradeKnown(w:state(), d, "Bert Beta", w.t - 2), true)
+    T.eq(Q.TradeKnown(w:state(), d, "Anna Alpha", w.t), false, "my own event doesn't count")
+    T.eq(Q.TradeKnown(w:state(), d, "Bert Beta", w.t + 60), false, "an earlier trade")
+    T.eq(Q.TradeKnown(w:state(), { p1 = "Anna Alpha", p2 = "Bert Beta", i1 = { 11 }, i2 = {} }, "Bert Beta", w.t), false)
+end)

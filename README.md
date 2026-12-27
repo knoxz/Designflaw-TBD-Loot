@@ -9,7 +9,7 @@ priority follows raid attendance and items already received, and all data syncs 
 - Attendance is tracked automatically when 15 or more raid members are from the roster's guild. Bench counts.
 - Master-loot assistance, roll requests, and two group-loot modes (prio gate, officer collects).
 - Every change is an event in an append-only log that every client replays the same way. Permission checks run
-  during replay, and a per-author hash chain makes tampering visible.
+  during replay, and a per-stream hash chain makes tampering visible.
 - Raid history with officer corrections, an in-game audit log, and a test mode for 2–3 players.
 - German and English.
 

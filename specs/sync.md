@@ -7,8 +7,8 @@ Transport: AceComm prefix `TBDLoot`, channel `GUILD`. Payload: AceSerializer →
 
 | Type | Fields | Meaning |
 | --- | --- | --- |
-| `S` summary | `v` protocol, `sum` = { [author] = { n = highest contiguous counter, d = digest of events 1..n } }, `c` checksum, `cnt`, `ver`, `w` | "this is what I have" |
-| `R` request | `to` (target), `a` author, `f` from, `u` up to | "target, send me these" |
+| `S` summary | `v` protocol, `sum` = { [stream key] = { n = highest contiguous counter, d = digest of events 1..n } }, `c` checksum, `cnt`, `ver`, `w` | "this is what I have" |
+| `R` request | `to` (target), `a` stream key, `f` from, `u` up to | "target, send me these" |
 | `E` events | `evs` = list of events | events, original or forwarded |
 | `P` ping | `id` | "everyone, report your checksum" |
 | `C` checksum | `id`, `c`, `cnt`, `ver`, `w` | reply to a ping |
@@ -19,9 +19,9 @@ Transport: AceComm prefix `TBDLoot`, channel `GUILD`. Payload: AceSerializer →
 | ID | Requirement | Verified |
 | --- | --- | --- |
 | REQ-SYNC-01 | A new local event is broadcast as `E` at once. | G |
-| REQ-SYNC-02 | A summary is broadcast 10 s after login, every 5 minutes, and when a raid starts. | G |
+| REQ-SYNC-02 | A summary is broadcast 10 s after login (with a ping, so peers can confirm the stream, REQ-LOG-18), every 5 minutes, and when a raid starts. | G |
 | REQ-SYNC-03 | For each author where a remote summary has a higher `n`, the client requests `local n + 1 .. remote n` from the summary's sender. | T |
-| REQ-SYNC-04 | For each author with equal `n` but a different digest, the client requests the whole range `1 .. n` (fork or chain difference). | T |
+| REQ-SYNC-04 | For each stream with equal `n` but a different digest, the client requests the whole range `1 .. n` (double number or chain difference). The digest covers every event of a double number. | T |
 | REQ-SYNC-05 | Only the addressed target answers a request; it sends the events it has, in batches, on GUILD so all clients benefit. Any client may forward any author's events. | T |
 | REQ-SYNC-06 | When a remote summary is behind the local one, the client answers with its own summary 1–4 s later, at most once per 10 s, so the other side can request. The answer is dropped if another client's summary with the same checksum as this client's arrives first (one answer is enough). | T, G |
 | REQ-SYNC-07 | Forwarded events are verified like original ones (hash, chain); a relay cannot alter them unnoticed. | T |
@@ -38,4 +38,5 @@ Transport: AceComm prefix `TBDLoot`, channel `GUILD`. Payload: AceSerializer →
 | REQ-SYNC-19 | **Officer view** (user, 2026-12-12). For the owner and officers, the sync tooltip and the Manage tab show exact numbers: this client's event count and how many requested events it still waits for; for each online player their event count, the difference to this client ("118 of 140, 22 missing" / "12 more" / "same count, other events"), whether they are receiving right now (they wait for requested events and their count moved in the last 20 s) or how long their count has not moved, how long ago they were last heard, and their addon version. The footer adds "(22 to go)" while this client receives. Other players keep the plain view of REQ-SYNC-17. | T, G |
 | REQ-SYNC-20 | **No double transfers.** A client remembers each request in flight (author, up to which counter, last progress). A later summary does not request the same range again while that request still makes progress (its author's counter moved in the last 20 s); a request without progress for 20 s is dropped and may be sent again, to whoever sends the next summary; the client then sends its own summary (at most every 10 s) so the others answer. A request is done once the counter reaches its end. | T, G |
 | REQ-SYNC-21 | While the client blocks addon messages (`C_ChatInfo.InChatMessagingLockdown`, during boss encounters), sync messages wait and go out in order once it ends. | G |
+| REQ-SYNC-22 | **Protocol 2** (streams, 2026-12-28). Clients on protocol 1 (addon 1.5.1 and older) ignore protocol 2 messages, so they get no new events until they update. A protocol 2 client takes their events, requests from them only what it lacks (with `v` = 1), never heals them, and shows them as "addon outdated" in the sync tooltip and the Manage tab. | T, G |
 | REQ-SYNC-11 | Whether addon messages work inside raid instances on Forever is checked in game (G-07). If they do not, the summary at raid close and on leaving the instance catches up. | G |

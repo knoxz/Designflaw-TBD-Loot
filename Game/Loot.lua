@@ -45,6 +45,19 @@ local function nextSeq(rid, item, player)
     return rt.seq[rid][key]
 end
 
+-- REQ-ITEM-23: one report per drop. Wait for my turn, then report only if nobody else has.
+local function reportReceive(d, delay)
+    local key = ns.Replay.CopyKey(d.raid, d.item, d.player, d.seq)
+    local guild = Store.Guild()
+    C_Timer.After(delay, function()
+        if Store.Guild() ~= guild then return end
+        local S = Store.State()
+        local raid = S.raids[d.raid]
+        if S.copies[key] or not raid or raid.deleted then return end
+        Store.Author("LOOT_RECEIVE", d)
+    end)
+end
+
 local function onLootMessage(_, msg)
     if not Env.Readable(msg) then -- REQ-ITEM-15
         local dev = Store.DB().dev
@@ -78,7 +91,8 @@ local function onLootMessage(_, msg)
     elseif staff or player == me then
         -- Assumption (log size): staff clients and the receiver report
         local how = Loot.rollWins[assignKey] and GetTime() - Loot.rollWins[assignKey] < 60 and "roll" or "loot"
-        Store.Author("LOOT_RECEIVE", { raid = rid, item = item, player = player, seq = seq, how = how })
+        reportReceive({ raid = rid, item = item, player = player, seq = seq, how = how },
+            Q.ReportDelay(ns.Raid.StaffNames(), me, player))
     end
 end
 Env.On("CHAT_MSG_LOOT", onLootMessage)

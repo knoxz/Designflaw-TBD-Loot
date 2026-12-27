@@ -1,9 +1,10 @@
 -- SavedVariables, the guild's log, the replayed state and authoring of local events.
--- TBDLootDB = { version, guilds = { [guild] = { log = {events, forks, tampered}, runtime = {...} } }, dev = {...}, ui = {...}, classes = { [name] = "DRUID" } }
+-- TBDLootDB = { version, guilds = { [guild] = { log = {events, forks, tampered}, runtime = { seq, outsider, streams = { [author] = token } } } }, dev = {...}, ui = {...}, classes = { [name] = "DRUID" } }
 local _, ns = ...
 local Env = ns.Env
 
-local Store = { ready = false, remoteHasLog = false }
+-- streamSafe: [log key] = my stream in that log can be continued; resumed: this session began with a /reload (REQ-LOG-18)
+local Store = { ready = false, remoteHasLog = false, streamSafe = {}, resumed = false }
 ns.Store = Store
 
 local db, guildDB, log, state, guild, realGuild
@@ -91,6 +92,7 @@ end
 function Store.ResetTestLog()
     if not Store.TestMode() or not guild then return false end
     db.guilds[guild] = nil
+    Store.streamSafe[guild] = nil
     local name = realGuild
     guild = nil
     Store.SelectGuild(name)
@@ -116,6 +118,37 @@ function Store.SetReady()
     Env.Fire("TBD_STATE")
 end
 
+------------------------------------------------------------------------
+-- My stream: this installation's own event numbers (REQ-LOG-17, -18)
+------------------------------------------------------------------------
+local function streams()
+    guildDB.runtime.streams = guildDB.runtime.streams or {}
+    return guildDB.runtime.streams
+end
+
+-- The key of the stream I would continue, or nil.
+function Store.MyStream()
+    local me = Env.Me()
+    local token = guildDB and me and streams()[me]
+    return token and ns.Log.StreamKey(me, token) or nil
+end
+
+function Store.ConfirmStream()
+    if guild then Store.streamSafe[guild] = true end
+end
+
+-- /reload saves everything, so the stream just goes on. After a login the saved data may be older than what others
+-- have (crash, copied or restored WTF folder).
+Env.On("PLAYER_ENTERING_WORLD", function(_, _, isReload)
+    if isReload == true then Store.resumed = true end
+end)
+
+local function myToken(me)
+    local token = log:PickStream(streams(), me, Store.resumed or Store.streamSafe[guild] == true, Env.Now())
+    Store.ConfirmStream() -- from here on only this session writes in it
+    return token
+end
+
 -- Create a local event, broadcast it, refresh. Returns the event or nil, reason.
 function Store.Author(kind, data)
     if not log then return nil, "no guild" end
@@ -127,14 +160,14 @@ function Store.Author(kind, data)
     elseif Store.IsOutsider() then
         return nil, "not on roster" -- REQ-SYNC-13: outsiders author nothing
     end
-    local ev = log:Create(me, kind, data or {}, Env.Now())
-    Env.Debug("authored " .. kind .. " " .. ns.Log.Id(ev.a, ev.n))
+    local ev = log:Create(me, kind, data or {}, Env.Now(), myToken(me))
+    Env.Debug("authored " .. kind .. " " .. ns.Log.IdOf(ev))
     Store.Changed()
     if ns.Sync then
         ns.Sync.Broadcast({ ev })
         if kind == "MEMBER_ADD" then ns.Sync.SendSummary() end -- REQ-SYNC-15
     end
-    local verdict = Store.State().verdicts[ns.Log.Id(ev.a, ev.n)]
+    local verdict = Store.State().verdicts[ns.Log.IdOf(ev)]
     if verdict and not verdict.ok then
         Env.Print(kind .. ": " .. ns.L.DENIED .. " (" .. tostring(verdict.reason) .. ")")
     end
@@ -169,5 +202,6 @@ end)
 Env.On("PLAYER_LOGOUT", function()
     if not (guildDB and log) or not Store.IsOutsider() then return end
     wipe(guildDB.log)
+    guildDB.runtime.streams = nil -- its numbers are gone with the log (REQ-LOG-18)
     guildDB.runtime.outsider = true
 end)
