@@ -193,3 +193,56 @@ T.add("REQ-RAID-19", "officers mark a raid as not counting for attendance", func
     w:ev(T.OFFICER, "RAID_DELETE", { raid = rid3 })
     T.eq(w:verdict(w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = rid3, counts = true })).reason, "raid deleted")
 end)
+
+T.add("REQ-RAID-20", "bench overview: all raids but deleted ones, also uncounted", function()
+    local w = T.World()
+    T.Roster(w)
+    local C = "Cora Gamma"
+    w:ev(T.OFFICER, "MEMBER_ADD", { players = { C } })
+    local t0 = w.t
+    local function raid(n, players, bench)
+        local t = t0 + n * ns.WEEK
+        local r = w:ev(T.OFFICER, "RAID_START", nil, t)
+        local rid = Id(r.a, r.n)
+        w:ev(T.OFFICER, "ATTEND", { raid = rid, players = players }, t + 60)
+        for _, p in ipairs(bench) do w:ev(T.OFFICER, "BENCH", { raid = rid, player = p }, t + 90) end
+        w:ev(T.OFFICER, "RAID_CLOSE", { raid = rid }, t + 3600)
+        return rid
+    end
+    local function sum(p)
+        local b = Q.Bench(w:state(), p)
+        return #b.benched .. "/" .. b.raided .. "/" .. b.missed
+    end
+    local r1 = raid(0, { A }, { B })
+    local r2 = raid(1, { A, B }, { B }) -- benched and in the group
+    local r3 = raid(2, { A, C }, {})
+    T.eq(sum(A), "0/3/0"); T.eq(sum(B), "2/0/1")
+    T.eq(sum(C), "0/1/0") -- raids before the first one aren't missed
+    w:ev(T.OFFICER, "RAID_ATTENDANCE", { raid = r2, counts = false })
+    w:ev(T.OFFICER, "PHASE_START", { name = "P2" })
+    local b = Q.Bench(w:state(), B).benched
+    T.same(b[1], { raid = r2, t = t0 + ns.WEEK, inRaid = true, uncounted = true })
+    T.same(b[2], { raid = r1, t = t0, inRaid = false, uncounted = false })
+    -- corrected to absent: no bench; deleted: as if it never happened
+    w:ev(T.OFFICER, "ATTEND_SET", { raid = r2, player = B, present = false })
+    T.eq(sum(B), "1/0/2")
+    w:ev(T.OFFICER, "RAID_DELETE", { raid = r1 })
+    T.eq(sum(B), "0/0/0")
+    w:ev(T.OFFICER, "RAID_DELETE", { raid = r3 })
+    T.eq(sum(A), "0/1/0")
+end)
+
+T.add("REQ-UI-33", "roster sorting: ties by prio, then name, in both directions", function()
+    local function order(key, desc)
+        local out = {}
+        for i, r in ipairs(Q.SortRoster({
+            { player = "D", base = 1, bench = 0, other = 2 }, { player = "C", base = 2, bench = 3, other = 0 },
+            { player = "B", base = 1, bench = 0, other = 0 }, { player = "A", base = 3, bench = 0, other = 1 },
+        }, key, desc)) do out[i] = r.player end
+        return table.concat(out)
+    end
+    T.eq(order("player"), "ABCD"); T.eq(order("player", true), "DCBA")
+    T.eq(order("base"), "BDCA"); T.eq(order("base", true), "ACBD")
+    T.eq(order("bench", true), "CBDA"); T.eq(order("bench"), "BDAC")
+    T.eq(order("other", true), "DABC"); T.eq(order("other"), "BCAD")
+end)

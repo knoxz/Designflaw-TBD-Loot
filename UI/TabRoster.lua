@@ -6,18 +6,35 @@ local Theme, W, Env, Store, Q, L, UI, Names = ns.Theme, ns.W, ns.Env, ns.View, n
 local COLS = {
     { key = "COL_PLAYER", x = 6, w = 158 },
     { key = "COL_ATTENDANCE", x = 168, w = 78 },
-    { key = "COL_TIER", x = 250, w = 36 },
-    { key = "COL_RECEIVED", x = 290, w = 60 },
-    { key = "COL_OTHER", x = 354, w = 44 }, -- REQ-UI-28
-    { key = "COL_PENALTY", x = 404, w = 30 },
-    { key = "COL_PRIO", x = 438, w = 32 },
-    { key = "COL_LIST", x = 474, w = 170 },
+    { key = "COL_BENCH", x = 250, w = 50 }, -- REQ-UI-32
+    { key = "COL_TIER", x = 304, w = 36 },
+    { key = "COL_RECEIVED", x = 344, w = 60 },
+    { key = "COL_OTHER", x = 408, w = 44 }, -- REQ-UI-28
+    { key = "COL_PENALTY", x = 468, w = 30 },
+    { key = "COL_PRIO", x = 502, w = 42 },
+    { key = "COL_LIST", x = 548, w = 170 },
 }
+-- REQ-UI-33: sortable columns: the row's field, and whether the first click puts the highest value on top
+local SORTS = {
+    COL_PLAYER = { field = "player" }, COL_PRIO = { field = "base" },
+    COL_BENCH = { field = "bench", desc = true }, COL_OTHER = { field = "other", desc = true },
+}
+local sortKey, sortDesc = "COL_PRIO", false -- until /reload
+
+local function sortBy(key)
+    if key == sortKey then
+        sortDesc = not sortDesc
+    else
+        sortKey, sortDesc = key, SORTS[key].desc == true
+    end
+    UI.Refresh()
+end
+
 -- REQ-UI-21: the list column holds as many icons as fit before the remove button; longer lists end in a "+n" chip.
 local MAX_ICONS = 7
 local ICON, ICON_STEP = 22, 28
 local LIST_X = COLS[#COLS].x + 2 -- room for the received ring (REQ-UI-16)
-local ROW_W = 668 -- the row's width in the window, used until the row knows its own
+local ROW_W = 742 -- the row's width in the window, used until the row knows its own
 
 -- How many icons fit in a row: up to the remove button (staff) or the row's right edge.
 local function iconsThatFit(row, staff)
@@ -112,7 +129,9 @@ local function build(f)
     f.header:SetHeight(22)
     W.Fill(f.header, "header", 0.8)
     f.heads = {}
-    for _, c in ipairs(COLS) do f.heads[c.key] = UI.ColumnHeader(f.header, c.key, c.x) end
+    for _, c in ipairs(COLS) do
+        f.heads[c.key] = UI.ColumnHeader(f.header, c.key, c.x, SORTS[c.key] and function() sortBy(c.key) end)
+    end
     -- REQ-UI-15
     f.legend = W.Text(f, 11, "dim")
     f.legend:SetPoint("BOTTOMLEFT", 0, 0)
@@ -126,15 +145,32 @@ local function build(f)
     f.list = W.List(f, 30, function(row)
         row.cells = {}
         for i, c in ipairs(COLS) do
-            if i < #COLS then
+            if i < #COLS and c.key ~= "COL_OTHER" then
                 local t = W.Text(row, 12, "text")
                 t:SetPoint("LEFT", c.x, 0)
                 t:SetWidth(c.w)
-                row.cells[i] = t
+                row.cells[c.key] = t
             end
         end
-        row.other = ns.OtherItems.Button(row, COLS[5].w) -- REQ-UI-29
-        row.other:SetPoint("LEFT", COLS[5].x, 0)
+        for _, c in ipairs(COLS) do
+            if c.key == "COL_OTHER" then
+                row.other = ns.OtherItems.Button(row, c.w) -- REQ-UI-29
+                row.other:SetPoint("LEFT", c.x, 0)
+            elseif c.key == "COL_BENCH" then -- REQ-UI-32: its own tooltip; a click still picks the row
+                row.bench = CreateFrame("Button", nil, row)
+                row.bench:SetSize(c.w, 28)
+                row.bench:SetPoint("LEFT", c.x, 0)
+                row.bench:SetScript("OnEnter", function(self)
+                    row.hover:Show()
+                    UI.BenchTooltip(self, row.player, row.info.benchInfo)
+                end)
+                row.bench:SetScript("OnLeave", function()
+                    row.hover:Hide()
+                    GameTooltip:Hide()
+                end)
+                row.bench:SetScript("OnClick", function() f.name:SetText(row.player or "") end)
+            end
+        end
         row.icons = {}
         for i = 1, MAX_ICONS do
             local b = W.ItemIconButton(row, ICON)
@@ -170,14 +206,15 @@ local function build(f)
         row.player, row.info = info.player, info
         local name = UI.PlayerText(S, info.player, true) -- class colour + role tag (REQ-UI-19)
         if not inGuild(info.player) then name = name .. Theme.Color("bad", " (" .. L.NOT_IN_GUILD .. ")") end
-        row.cells[1]:SetText(name)
-        row.cells[2]:SetText(UI.AttendanceText(info))
+        row.cells.COL_PLAYER:SetText(name)
+        row.cells.COL_ATTENDANCE:SetText(UI.AttendanceText(info))
         local tierColor = info.tier == 1 and "good" or (info.tier == 2 and "warn" or "dim")
-        row.cells[3]:SetText(Theme.Color(tierColor, info.tier))
-        row.cells[4]:SetText(info.received)
+        row.cells.COL_BENCH:SetText(info.bench > 0 and info.bench or Theme.Color("dim", 0))
+        row.cells.COL_TIER:SetText(Theme.Color(tierColor, info.tier))
+        row.cells.COL_RECEIVED:SetText(info.received)
         row.other:SetPlayer(info.player)
-        row.cells[6]:SetText(info.penalty > 0 and ("+" .. info.penalty) or "0")
-        row.cells[7]:SetText(Theme.Color("accent2", info.base))
+        row.cells.COL_PENALTY:SetText(info.penalty > 0 and ("+" .. info.penalty) or "0")
+        row.cells.COL_PRIO:SetText(Theme.Color("accent2", info.base))
         local staff = Store.IsStaff()
         local list = info.list
         local fit = iconsThatFit(row, staff)
@@ -236,12 +273,17 @@ local function refresh(f)
 
     local now = Env.Now()
     local rows = {}
-    for _, p in ipairs(members) do rows[#rows + 1] = Q.PlayerInfo(S, p, now) end
-    table.sort(rows, function(a, b)
-        if a.base ~= b.base then return a.base < b.base end
-        return a.player < b.player
-    end)
-    f.list:SetData(rows)
+    for _, p in ipairs(members) do
+        local info = Q.PlayerInfo(S, p, now)
+        info.benchInfo = Q.Bench(S, p)
+        info.bench = #info.benchInfo.benched
+        info.other = #Q.OtherItems(S, p)
+        rows[#rows + 1] = info
+    end
+    for key in pairs(SORTS) do
+        f.heads[key]:SetSort(key == sortKey and (sortDesc and "desc" or "asc") or nil)
+    end
+    f.list:SetData(Q.SortRoster(rows, SORTS[sortKey].field, sortDesc))
 end
 
 UI.Register("roster", L.TAB_ROSTER, build, refresh)

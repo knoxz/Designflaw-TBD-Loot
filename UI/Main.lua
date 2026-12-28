@@ -65,7 +65,7 @@ end
 
 local function build()
     frame = CreateFrame("Frame", "TBDLootFrame", UIParent)
-    frame:SetSize(860, 540)
+    frame:SetSize(934, 540)
     frame:SetScale(Store.DB().ui.scale or 1) -- REQ-UI-18; before the position, whose offsets are in scaled units
     local pos = Store.DB().ui.pos
     if pos then
@@ -440,6 +440,7 @@ end
 local HEADER_TIPS = {
     COL_ATTENDANCE = "TIP_COL_ATTENDANCE", COL_TIER = "TIP_COL_TIER", COL_RECEIVED = "TIP_COL_RECEIVED",
     COL_OTHER = "TIP_COL_OTHER", -- REQ-UI-28
+    COL_BENCH = "TIP_COL_BENCH", -- REQ-UI-32
     COL_PENALTY = "TIP_COL_PENALTY", COL_PRIO = "TIP_COL_PRIO", COL_LIST = "TIP_COL_LIST", -- REQ-UI-16
 }
 
@@ -461,21 +462,38 @@ function UI.PrioLegend()
 end
 
 -- A column label in a table header; columns that feed prio explain themselves on hover.
-function UI.ColumnHeader(header, key, x)
+-- onSort (optional): called on a click; t:SetSort(nil | "asc" | "desc") shows the arrow (REQ-UI-33).
+function UI.ColumnHeader(header, key, x, onSort)
     local t = W.Text(header, 11, "accent")
     t:SetPoint("LEFT", x, 0)
     t:SetText(L[key]:upper())
     local tip = HEADER_TIPS[key]
-    if not tip then return t end
-    local hit = CreateFrame("Frame", nil, header)
+    if not tip and not onSort then return t end
+    local hit = CreateFrame(onSort and "Button" or "Frame", nil, header)
     hit:SetPoint("TOPLEFT", t, "TOPLEFT", -4, 5)
-    hit:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", 4, -5)
+    hit:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", onSort and 12 or 4, -5)
+    if onSort then
+        hit:SetScript("OnClick", onSort)
+        t.arrow = header:CreateTexture(nil, "OVERLAY")
+        t.arrow:SetTexture("Interface\\Buttons\\UI-SortArrow")
+        t.arrow:SetSize(9, 8)
+        t.arrow:SetPoint("LEFT", t, "RIGHT", 2, 0)
+        t.arrow:Hide()
+        function t:SetSort(dir)
+            self.arrow:SetShown(dir ~= nil)
+            if dir == "asc" then -- the texture points down
+                self.arrow:SetTexCoord(0, 0.5625, 1, 0)
+            else
+                self.arrow:SetTexCoord(0, 0.5625, 0, 1)
+            end
+        end
+    end
     hit:EnableMouse(true)
     hit:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(L[key], 1, 1, 1)
         local window, per = settings()
-        GameTooltip:AddLine(L[tip]:format(key == "COL_PENALTY" and per or window), 0.8, 0.8, 0.9, true)
+        if tip then GameTooltip:AddLine(L[tip]:format(key == "COL_PENALTY" and per or window), 0.8, 0.8, 0.9, true) end
         local S = Store.State()
         local grace, wait = ns.Query.Setting(S, "graceWeeks"), ns.Query.Setting(S, "minWeeks")
         if key == "COL_ATTENDANCE" and grace > 0 then -- REQ-RAID-18
@@ -483,6 +501,7 @@ function UI.ColumnHeader(header, key, x)
         elseif key == "COL_TIER" and wait > 0 then -- REQ-PRIO-13
             GameTooltip:AddLine(L.TIP_MIN_WEEKS:format(wait), 0.8, 0.8, 0.9, true)
         end
+        if onSort then GameTooltip:AddLine(L.TIP_SORT, 0.6, 0.6, 0.7, true) end
         GameTooltip:Show()
     end)
     hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -503,6 +522,26 @@ local function addOther(player)
         GameTooltip:AddLine(L.TIP_OTHER_MORE:format(#items - MAX_OTHER), dim[1], dim[2], dim[3])
     end
     GameTooltip:AddLine(L.TIP_OTHER_CLICK, 0.6, 0.6, 0.7, true) -- REQ-UI-29
+end
+
+-- REQ-UI-32: when a player was on the bench. bench: Query.Bench.
+function UI.BenchTooltip(owner, player, bench)
+    local dim = Theme.C.dim
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(UI.Name(player), 1, 1, 1)
+    GameTooltip:AddLine(L.TIP_BENCH:format(#bench.benched), 1, 1, 1)
+    for i = 1, math.min(#bench.benched, MAX_OTHER) do
+        local e = bench.benched[i]
+        local notes = {}
+        if e.inRaid then notes[1] = L.TIP_BENCH_IN_RAID end
+        if e.uncounted then notes[#notes + 1] = L.RAID_NOT_COUNTED end
+        GameTooltip:AddDoubleLine(UI.Time(e.t), table.concat(notes, ", "), 1, 1, 1, dim[1], dim[2], dim[3])
+    end
+    if #bench.benched > MAX_OTHER then
+        GameTooltip:AddLine(L.TIP_OTHER_MORE:format(#bench.benched - MAX_OTHER), dim[1], dim[2], dim[3])
+    end
+    GameTooltip:AddLine(L.TIP_BENCH_REST:format(bench.raided, bench.missed), 0.6, 0.6, 0.7, true)
+    GameTooltip:Show()
 end
 
 -- One player's prio, added up, then their items outside the prio. info: Query.PlayerInfo, a Prio candidate or, for a

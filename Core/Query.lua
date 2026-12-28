@@ -96,6 +96,46 @@ function Q.Attendance(S, player, now)
     return att, total, oldest
 end
 
+-- REQ-RAID-20: how often a player was on the bench, over all phases and also in raids that don't count for attendance.
+-- { benched = { { raid, t, inRaid, uncounted } } newest first, raided = attended without bench, missed = closed raids
+-- not attended since their first one }
+function Q.Bench(S, player)
+    local out = { benched = {}, raided = 0, missed = 0 }
+    local joined = false
+    for _, id in ipairs(S.raidList) do
+        local raid = S.raids[id]
+        if not raid.deleted then
+            if not Q.Attended(raid, player) then
+                if joined and raid.closeT then out.missed = out.missed + 1 end
+            else
+                joined = true
+                if raid.bench[player] then
+                    table.insert(out.benched, 1, {
+                        raid = id, t = raid.startT, inRaid = raid.attendees[player] == true,
+                        uncounted = not Q.CountsForAttendance(S, raid),
+                    })
+                else
+                    out.raided = out.raided + 1
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- REQ-UI-33: sort Roster rows by "player", "base" (prio), "bench" or "other"; equal values by prio, then name.
+function Q.SortRoster(rows, key, desc)
+    table.sort(rows, function(a, b)
+        if a[key] ~= b[key] then
+            if desc then return a[key] > b[key] end
+            return a[key] < b[key]
+        end
+        if a.base ~= b.base then return a.base < b.base end
+        return a.player < b.player
+    end)
+    return rows
+end
+
 -- REQ-RAID-18: the end of the first graceWeeks of the current phase, or nil before the first raid.
 function Q.GraceEndT(S)
     local startT = Q.PhaseStartT(S)

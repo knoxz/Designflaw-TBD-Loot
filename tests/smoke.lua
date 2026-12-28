@@ -293,12 +293,12 @@ assert(nav.raid.shown, "owner sees Manage")
 do
     local fr, grip = G.TBDLootFrame, G.TBDLootFrame.grip
     grip.scripts.OnMouseDown(grip, "LeftButton")
-    cursor[1], cursor[2] = 100 + 860 * 1.2, 700 - 540 * 1.1
+    cursor[1], cursor[2] = 100 + fr:GetWidth() * 1.2, 700 - 540 * 1.1
     grip.scripts.OnUpdate(grip)
     grip.scripts.OnMouseUp(grip)
     assert(math.abs(fr:GetScale() - 1.2) < 0.001 and G.TBDLootDB.ui.scale == fr:GetScale(), "dragged to 120 %: " .. fr:GetScale())
     assert(G.TBDLootDB.ui.pos[1] == "TOPLEFT", "position kept as top-left")
-    cursor[1] = 100 + 860 * 3
+    cursor[1] = 100 + fr:GetWidth() * 3
     grip.scripts.OnMouseDown(grip, "LeftButton"); grip.scripts.OnUpdate(grip); grip.scripts.OnMouseUp(grip)
     assert(fr:GetScale() == 1.5, "clamped to 150 %")
     grip.scripts.OnEnter(grip)
@@ -351,7 +351,7 @@ do -- REQ-UI-19: class colours, role tag, nesting
     assert(ns.UI.Name("Nobody Known") == "Nobody Known", "unknown class stays white")
     ns.UI.Show("roster")
     local mine
-    for _, row in ipairs(ro.list.rows) do if row.player == "Design Paws" then mine = row.cells[1].text end end
+    for _, row in ipairs(ro.list.rows) do if row.player == "Design Paws" then mine = row.cells.COL_PLAYER.text end end
     assert(mine:find("|cff3fc7ebDesign Paws|r", 1, true) and mine:find("(" .. ns.L.TAG_OWNER .. ")", 1, true), "roster name: " .. mine)
     assert(not ns.UI.PlayerText(ns.Store.State(), "Design Paws"):find(ns.L.TAG_OWNER, 1, true), "no tag outside Roster/Manage")
     assert(ns.Theme.Color("warn", "a " .. ns.UI.Name("Design Frost") .. " b"):find("|r|c" .. ns.Theme.Hex("warn") .. " b", 1, true), "outer colour reopened")
@@ -805,6 +805,37 @@ ns.UI.Show("raids")
 assert(#ns.Query.RaidLoot(ns.Store.State(), rid) == 3, "blue recorded")
 for _, row in ipairs(rf.loot) do assert(not (row:IsShown() and row.icon.item == 12346), "blue hidden outside test mode") end
 for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
+do -- REQ-UI-32, -33: bench column and sorting
+    ns.UI.Show("roster")
+    local real = ns.Query.Bench
+    ns.Query.Bench = function(S, p)
+        local b = { benched = {}, raided = 2, missed = 1 }
+        for i = 1, p == "Bert Beta" and 13 or 1 do b.benched[i] = { t = 1700000000, inRaid = true, uncounted = true } end
+        return b
+    end
+    local heads, rows = ro.heads, ro.list.rows
+    assert(heads.COL_PRIO.arrow.shown and not heads.COL_BENCH.arrow.shown, "sorted by prio at first")
+    click(heads.COL_BENCH.hit)
+    assert(rows[1].player == "Bert Beta" and rows[1].cells.COL_BENCH.text == "13", "most benched on top")
+    assert(heads.COL_BENCH.arrow.shown and not heads.COL_PRIO.arrow.shown, "arrow moved")
+    rows[1].bench.scripts.OnEnter(rows[1].bench)
+    local all = table.concat(tip, "\n")
+    assert(all:find(ns.L.TIP_BENCH:format(13), 1, true) and all:find(ns.L.TIP_BENCH_IN_RAID, 1, true)
+        and all:find(ns.L.RAID_NOT_COUNTED, 1, true) and all:find(ns.L.TIP_OTHER_MORE:format(1), 1, true)
+        and tip[#tip] == ns.L.TIP_BENCH_REST:format(2, 1), "bench tooltip: " .. all)
+    click(heads.COL_BENCH.hit)
+    assert(rows[1].player == "Design Paws", "second click reverses")
+    click(heads.COL_PLAYER.hit)
+    assert(rows[1].player == "Bert Beta", "name A-Z")
+    click(heads.COL_PLAYER.hit)
+    assert(rows[1].player == "Design Paws", "name Z-A")
+    heads.COL_PLAYER.hit.scripts.OnEnter(heads.COL_PLAYER.hit)
+    assert(tip[#tip] == ns.L.TIP_SORT, "sort hint")
+    click(heads.COL_OTHER.hit)
+    assert(heads.COL_OTHER.arrow.shown, "sorted by other items")
+    ns.Query.Bench = real
+    click(heads.COL_PRIO.hit)
+end
 -- remove Bert from the roster in the Roster tab; then he can't be added to a raid any more
 ns.UI.Show("roster")
 local bertRow = ro.list.rows[1].player == "Bert Beta" and ro.list.rows[1] or ro.list.rows[2]
