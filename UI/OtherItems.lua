@@ -10,17 +10,19 @@ local WIDTH, HEIGHT, PAD, ROW_H = 500, 380, 12, 36
 local frame, player
 local showHidden = false
 
--- The rows: what counts, then, with showHidden, what was removed from this player and what is ignored for everyone.
+-- The rows: what counts, then, with showHidden, this player's removed and ignored entries.
 local function rows(S)
     local out = {}
-    local counted, removed = Q.OtherItems(S, player)
-    local ignored = Q.IgnoredItems(S)
+    local counted, removed, ignored = Q.OtherItems(S, player)
     for _, e in ipairs(counted) do out[#out + 1] = e end
     if showHidden then
-        for _, e in ipairs(removed) do
-            out[#out + 1] = { item = e.item, key = e.key, t = e.t, by = e.by, state = "removed" }
+        local function add(list, state)
+            for _, e in ipairs(list) do
+                out[#out + 1] = { item = e.item, key = e.key, t = e.t, by = e.by, state = state }
+            end
         end
-        for _, item in ipairs(ignored) do out[#out + 1] = { item = item, state = "ignored" } end
+        add(removed, "removed")
+        add(ignored, "ignored")
     end
     return out, #counted, #removed + #ignored
 end

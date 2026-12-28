@@ -256,7 +256,8 @@ local function gotT(S, c)
 end
 
 -- REQ-ITEM-25: what a player got this phase outside their prio: { { item, key, t, by } }, newest first; by: the officer
--- who added it by hand. Second result: the entries an officer removed (REQ-ITEM-27). Ignored items are in neither.
+-- who added it by hand. Second result: the entries an officer removed (REQ-ITEM-27). Third: this player's
+-- entries whose item is ignored for everyone (REQ-ITEM-26).
 function Q.OtherItems(S, player)
     local got = {}
     for _, c in pairs(S.copies) do
@@ -274,15 +275,15 @@ function Q.OtherItems(S, player)
         if a.t ~= b.t then return a.t < b.t end
         return a.key < b.key
     end)
-    local out, removed, counted = {}, {}, {}
+    local out, removed, ignored, counted = {}, {}, {}, {}
     for _, e in ipairs(got) do
         if not e.by and Q.OnList(S, player, e.item) and not counted[e.item] then
             counted[e.item] = true -- the received BiS item (REQ-ITEM-14)
-        elseif not S.ignored[e.item] then -- REQ-ITEM-26
-            table.insert(e.off and removed or out, 1, e)
+        else
+            table.insert(S.ignored[e.item] and ignored or e.off and removed or out, 1, e)
         end
     end
-    return out, removed
+    return out, removed, ignored
 end
 
 -- REQ-ITEM-26: sorted item ids.

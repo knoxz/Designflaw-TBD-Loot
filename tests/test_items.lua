@@ -348,6 +348,10 @@ T.add("REQ-ITEM-26 REQ-ITEM-27 REQ-ITEM-28", "officers ignore, remove and add it
     w:ev(O, "OTHER_IGNORE", { item = 5, ignored = true })
     T.same(others(A), { 8 })
     T.same(Q.IgnoredItems(w:state()), { 5, 7 })
+    -- the ignored entries are listed only for the player who received them
+    local _, _, ign = Q.OtherItems(w:state(), A)
+    T.eq(#ign, 1); T.eq(ign[1].item, 7); T.eq(ign[1].key, key(7, A))
+    T.eq(#select(3, Q.OtherItems(w:state(), B)), 0)
     T.eq(Q.ReceivedCount(w:state(), A), 1)
     T.eq(w:verdict(w:ev(O, "OTHER_ADD", { player = B, item = 7 })).reason, "item ignored")
     w:ev(O, "OTHER_IGNORE", { item = 7, ignored = false })
