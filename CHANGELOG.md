@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1 (2026-12-28)
+
+- Fixed: "Show removed and ignored" in the window with a player's "Other" items listed every ignored item for every
+  player. It now shows only the ignored items that player received, with the date. The full list of ignored items is
+  still in the Manage tab.
+
 ## 1.7.0 (2026-12-28)
 
 - Asking for an item to be removed from your BiS list now needs a reason. Officers see it in the Manage tab before they

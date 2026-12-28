@@ -1,7 +1,7 @@
 -- Designflaw <TBD> Loot: namespace and constants. Core files use no WoW API (see specs/README.md).
 local _, ns = ...
 
-ns.VERSION = "1.7.0" -- keep equal to the TOC's ## Version (tests/run.py checks it)
+ns.VERSION = "1.7.1" -- keep equal to the TOC's ## Version (tests/run.py checks it)
 ns.PROTOCOL = 2 -- 2: events carry a stream (REQ-LOG-17, REQ-SYNC-22)
 
 ns.DAY = 86400
