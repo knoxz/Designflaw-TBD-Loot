@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 (2026-12-28)
+
+- New column "Bench" in the Roster tab: how often each player was on the bench, over all raids, also those that don't
+  count for attendance. Hover the number to see the dates, the raids without bench and the raids missed. It is for
+  information only and never changes the prio.
+- The Roster tab can be sorted: click the header "Player", "Bench", "Other" or "Prio", and click again to reverse the
+  order.
+- The main window is a little wider to make room for the new column.
+
 ## 1.7.1 (2026-12-28)
 
 - Fixed: "Show removed and ignored" in the window with a player's "Other" items listed every ignored item for every
