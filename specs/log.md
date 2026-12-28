@@ -41,7 +41,7 @@ Stream key = `a .. "~" .. s`, or just `a` for events without a token. Event id =
 | `OWNER_TRANSFER` | `to` | owner, `to` must be an officer | roles |
 | `SETTING` | `key`, `value` | owner, officer | roles |
 | `BIS_ADD` | `item` | self (own list) | bis |
-| `BIS_REMOVE_REQ` | `item` | self (own list) | bis |
+| `BIS_REMOVE_REQ` | `item`, `why` (reason; missing in events from before REQ-BIS-16) | self (own list) | bis |
 | `BIS_REMOVE_OK` | `req` (event id of the request) | owner, officer, not the requester | bis |
 | `BIS_REMOVE_CANCEL` | `req` (event id of the request) | the requester | bis |
 | `BIS_REMOVE_DECLINE` | `req` (event id of the request) | owner, officer, not the requester | bis |
@@ -64,3 +64,6 @@ Stream key = `a .. "~" .. s`, or just `a` for events without a token. Event id =
 | `RAID_ATTENDANCE` | `raid`, `counts` (bool) | owner, officer | raid |
 | `MEMBER_ADD` | `players` (1–40 names) | owner, officer | roles |
 | `MEMBER_REMOVE` | `player` | owner, officer | roles |
+| `OTHER_IGNORE` | `item`, `ignored` (bool) | owner, officer | items |
+| `OTHER_REMOVE` | `key` (copy key or id of an `OTHER_ADD`), `player`, `removed` (bool) | owner, officer | items |
+| `OTHER_ADD` | `player`, `item` | owner, officer | items |

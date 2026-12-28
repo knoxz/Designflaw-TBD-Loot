@@ -177,6 +177,10 @@ local function insertLink(link)
     if not focused or not link then return end
     if link == lastLink and lastLinkTime == GetTime() then return end
     lastLink, lastLinkTime = link, GetTime()
+    if focused.freeText then -- a sentence: add the item's name, keep the rest
+        focused:Insert(link:match("%[.-%]") or "")
+        return
+    end
     focused:SetText(link)
     focused:SetCursorPosition(0)
 end
@@ -635,14 +639,20 @@ end
 
 ------------------------------------------------------------------------
 -- Confirm dialog (themed). input: show an edit box and pass its text to onYes.
+-- reason: the edit box takes a required free text (REQ-BIS-16); "Yes" waits for it and onYes gets it cleaned.
 ------------------------------------------------------------------------
 local dialog
-function W.Confirm(text, onYes, input, suggest)
+
+local function updateYes()
+    dialog.yes:SetEnabled(not dialog.reason or ns.Rules.CleanReason(dialog.edit:GetText()) ~= nil)
+end
+
+function W.Confirm(text, onYes, input, suggest, reason)
     if not dialog then
         dialog = CreateFrame("Frame", "TBDLootConfirm", UIParent)
         dialog:SetSize(380, 150)
         dialog:SetPoint("CENTER", 0, 120)
-        dialog:SetFrameStrata("DIALOG")
+        dialog:SetFrameStrata("FULLSCREEN") -- above windows that ask (REQ-UI-29), below the suggestions
         dialog:EnableMouse(true)
         W.Fill(dialog, "frame", 1)
         W.Border(dialog, "accent", 0.9)
@@ -658,21 +668,31 @@ function W.Confirm(text, onYes, input, suggest)
         dialog.edit = W.Edit(dialog, 240, "")
         dialog.edit:SetPoint("BOTTOM", 0, 50)
         dialog.yes = W.Button(dialog, ns.L.YES, 110, function()
+            local typed = dialog.edit:GetText()
+            if dialog.reason then typed = ns.Rules.CleanReason(typed) end
             dialog:Hide()
-            if dialog.onYes then dialog.onYes(dialog.edit:GetText()) end
+            if dialog.onYes then dialog.onYes(typed) end
         end, "primary")
         dialog.yes:SetPoint("BOTTOMRIGHT", dialog, "BOTTOM", -6, 14)
         dialog.no = W.Button(dialog, ns.L.CANCEL, 110, function() dialog:Hide() end)
         dialog.no:SetPoint("BOTTOMLEFT", dialog, "BOTTOM", 6, 14)
+        dialog.edit:HookScript("OnTextChanged", updateYes)
         tinsert(UISpecialFrames, "TBDLootConfirm")
         W.ItemHover(dialog) -- item links in the question (REQ-UI-20)
     end
     dialog.text:SetText(text)
     dialog.onYes = onYes
+    dialog.reason = reason
+    dialog.edit.freeText = reason
+    dialog.edit:SetMaxLetters(reason and ns.Rules.REASON_LETTERS or 0)
+    dialog.edit:SetWidth(reason and 340 or 240)
+    dialog.edit.hint:SetText(reason and ns.L.REASON or "")
     dialog.edit:SetShown(input ~= nil)
     dialog.edit:SetText(type(input) == "string" and input or "")
     if suggest then W.Suggest(dialog.edit, suggest) else dialog.edit.suggest = nil end
     -- taller for a long question, e.g. one that names players (REQ-LOOT-57)
     dialog:SetHeight(math.max(input and 170 or 140, (dialog.text:GetStringHeight() or 0) + (input and 100 or 70)))
+    updateYes()
     dialog:Show()
+    if reason then dialog.edit:SetFocus() end
 end

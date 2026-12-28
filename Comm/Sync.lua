@@ -111,6 +111,7 @@ local function healLater(sender)
     local before, asked = Sync.peers[sender], GetTime()
     C_Timer.After(8, function()
         local log = Store.Log()
+        if Store.Viewer() then return end -- REQ-SYNC-23: the others may not serve me, so asking again is no use
         if not log or (Sync.coveredAt or 0) > asked or GetTime() - Sync.lastHeal < 10 then return end
         if not SL.ShouldHeal(before, Sync.peers[sender], (log:Checksum())) then return end
         Sync.lastHeal = GetTime()
@@ -123,7 +124,7 @@ C_Timer.NewTicker(5, function()
     local log = Store.Log()
     if not log or not next(Sync.pending) then return end
     local _, lost = SL.UpdatePending(Sync.pending, log, GetTime())
-    if lost > 0 and GetTime() - Sync.lastHeal >= 10 then
+    if lost > 0 and not Store.Viewer() and GetTime() - Sync.lastHeal >= 10 then
         Env.Debug("sync request without progress, asking again")
         Sync.lastHeal = GetTime()
         Sync.SendSummary()
@@ -192,7 +193,7 @@ handlers.R = function(msg, sender) -- REQ-SYNC-05: only the addressed target ans
         Env.Debug(("R from %s to %s (not me): %s %s-%s"):format(sender, tostring(msg.to), tostring(msg.a), tostring(msg.f), tostring(msg.u)))
         return
     end
-    if not serves(sender) then
+    if not SL.Serves(Store.State(), Store.Viewer() or Env.Me(), sender) then -- REQ-SYNC-23: a viewer serves insiders
         Env.Debug("request from " .. tostring(sender) .. " ignored: not on the roster")
         return
     end

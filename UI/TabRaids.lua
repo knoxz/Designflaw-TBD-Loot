@@ -1,6 +1,6 @@
 -- Raids tab (REQ-UI-12): raid history with attendees and loot; officer corrections (REQ-RAID-13, REQ-ITEM-17, -18).
 local _, ns = ...
-local Theme, W, Env, Store, Q, L, UI, Names = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI, ns.Names
+local Theme, W, Env, Store, Q, L, UI, Names = ns.Theme, ns.W, ns.Env, ns.View, ns.Query, ns.L, ns.UI, ns.Names -- Store: the view (REQ-UI-31)
 
 local LIST_W = 176
 local CELL_W, CELL_H = 236, 24

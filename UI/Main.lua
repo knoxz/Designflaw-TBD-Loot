@@ -1,6 +1,6 @@
 -- Main window: header, left navigation, pages, footer status (REQ-UI-01).
 local _, ns = ...
-local Theme, W, Env, Store, L = ns.Theme, ns.W, ns.Env, ns.Store, ns.L
+local Theme, W, Env, Store, L = ns.Theme, ns.W, ns.Env, ns.View, ns.L -- Store: the view (REQ-UI-31)
 
 local UI = { pages = {}, order = {} }
 ns.UI = UI
@@ -119,6 +119,13 @@ local function build()
     frame.subtitle:SetPoint("LEFT", logo, "RIGHT", 14, -1)
     frame.chip = W.Text(header, 12, "accent2", "RIGHT")
     frame.chip:SetPoint("RIGHT", -52, 0)
+    frame.switch = W.Button(header, "", 180, function(self) -- REQ-UI-31
+        if self.key then UI.SwitchView(self.key) end
+    end)
+    frame.switch:SetPoint("LEFT", frame.subtitle, "RIGHT", 14, 1)
+    frame.switch.text:SetWidth(170)
+    frame.switch.text:SetWordWrap(false)
+    frame.switch.tooltip = L.VIEW_SWITCH_TIP
     local close = CreateFrame("Button", nil, header)
     close:SetSize(28, 28)
     close:SetPoint("RIGHT", -10, 0)
@@ -305,6 +312,9 @@ function UI.SyncMine(st)
 end
 
 function UI.SyncText()
+    if Store.Viewing() then -- REQ-UI-31
+        return Theme.Color("warn", L.VIEW_ONLY) .. "  " .. Theme.Color("dim", L.VIEW_AS_OF:format(UI.Time(Store.AsOf())))
+    end
     if not Store.ready then return Theme.Color("warn", L.WAITING_SYNC) end
     local st = ns.Sync.Status()
     if not st then return "" end
@@ -317,6 +327,7 @@ function UI.SyncText()
 end
 
 function UI.SyncTooltip(owner)
+    if Store.Viewing() then return end
     local st = ns.Sync.Status()
     if not st then return end
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
@@ -344,14 +355,27 @@ local function refreshStatus()
     frame.status:SetText(UI.SyncText())
 end
 
+-- REQ-UI-31: show another roster of this account.
+function UI.SwitchView(key)
+    Store.Select(key)
+    ns.OtherItems.Hide() -- it belongs to the roster shown before
+    UI.Refresh()
+end
+
 function UI.Refresh()
+    ns.OtherItems.Refresh() -- its own window, also while this one is closed (REQ-UI-29)
     if not frame or not frame:IsShown() then return end
     local S = Store.State()
     local guild = Store.Guild()
     frame.subtitle:SetText(guild and ("<" .. guild .. ">") or L.NO_GUILD)
-    local chip = S.activeRaid and ("» " .. L.TAB_RAID) or ""
+    local viewing = Store.Viewing()
+    local chip = viewing and Theme.Color("warn", L.VIEW_CHIP:format(viewing)) or S.activeRaid and ("» " .. L.TAB_RAID) or ""
     if Store.TestMode() then chip = Theme.Color("warn", L.TEST_MODE) .. (chip ~= "" and ("  " .. chip) or "") end -- REQ-TEST-04
     frame.chip:SetText(chip)
+    local nextKey = Store.Next()
+    frame.switch.key = nextKey
+    frame.switch:SetShown(nextKey ~= nil)
+    if nextKey then frame.switch:SetLabel(L.VIEW_SWITCH:format(nextKey)) end
     refreshStatus()
     layoutNav()
     if current and not visible(current) then return UI.Show("bis") end -- lost staff rights (REQ-UI-17)
@@ -415,6 +439,7 @@ end
 
 local HEADER_TIPS = {
     COL_ATTENDANCE = "TIP_COL_ATTENDANCE", COL_TIER = "TIP_COL_TIER", COL_RECEIVED = "TIP_COL_RECEIVED",
+    COL_OTHER = "TIP_COL_OTHER", -- REQ-UI-28
     COL_PENALTY = "TIP_COL_PENALTY", COL_PRIO = "TIP_COL_PRIO", COL_LIST = "TIP_COL_LIST", -- REQ-UI-16
 }
 
@@ -465,9 +490,32 @@ function UI.ColumnHeader(header, key, x)
     return t
 end
 
--- One player's prio, added up. info: Query.PlayerInfo or a Prio candidate.
+-- REQ-UI-28: the player's items outside the prio with the time they got them, added to the open tooltip.
+local MAX_OTHER = 12
+local function addOther(player)
+    local items = ns.Query.OtherItems(Store.State(), player)
+    local title, dim = Theme.C.title, Theme.C.dim
+    GameTooltip:AddLine(L.TIP_OTHER:format(#items), title[1], title[2], title[3])
+    for i = 1, math.min(#items, MAX_OTHER) do
+        GameTooltip:AddDoubleLine(W.ItemLink(items[i].item), UI.Time(items[i].t), 1, 1, 1, dim[1], dim[2], dim[3])
+    end
+    if #items > MAX_OTHER then
+        GameTooltip:AddLine(L.TIP_OTHER_MORE:format(#items - MAX_OTHER), dim[1], dim[2], dim[3])
+    end
+    GameTooltip:AddLine(L.TIP_OTHER_CLICK, 0.6, 0.6, 0.7, true) -- REQ-UI-29
+end
+
+-- One player's prio, added up, then their items outside the prio. info: Query.PlayerInfo, a Prio candidate or, for a
+-- free roll, just { player }.
 function UI.PrioTooltip(owner, info)
     if not info then return end
+    if not info.tier then
+        GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+        GameTooltip:SetText(UI.Name(info.player), 1, 1, 1)
+        addOther(info.player)
+        GameTooltip:Show()
+        return
+    end
     local window, per = settings()
     local text, accent = Theme.C.text, Theme.C.accent2
     local function line(left, right)
@@ -484,6 +532,7 @@ function UI.PrioTooltip(owner, info)
     line(L.TIP_PENALTY:format(info.weeks or 0, per), "+" .. info.penalty)
     line(Theme.Color("title", L.COL_PRIO), Theme.Color("title", info.base or info.prio))
     GameTooltip:AddLine(L.TIP_LOWEST, 0.6, 0.6, 0.7, true)
+    addOther(info.player)
     GameTooltip:Show()
 end
 

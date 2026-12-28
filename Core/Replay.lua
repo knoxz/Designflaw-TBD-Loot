@@ -14,8 +14,11 @@ local function fresh(verdicts)
         firstRaidT = nil,
         phase = { n = 0 },    -- { n, startT, id, name }
         lists = {},           -- [player] = { items = { [item] = true }, order = { item, ... } }
-        requests = {},        -- [reqId] = { id, player, item, status = "pending" | "approved" | "lapsed" | "cancelled" | "declined", by }
-        copies = {},          -- [key] = { key, item, holder, receiver, phase, raid, t, wanted, assignedBy, addedBy, fixedBy, via }
+        requests = {},        -- [reqId] = { id, player, item, status = "pending" | "approved" | "lapsed" | "cancelled" | "declined", by, why }
+        reasonRule = nil,     -- true once a request came with a reason (REQ-BIS-16)
+        copies = {},          -- [key] = { key, item, holder, receiver, phase, raid, t, wanted, assignedBy, addedBy, fixedBy, via, otherOff }
+        ignored = {},         -- [item] = true: never counted as an item outside the prio (REQ-ITEM-26)
+        otherAdded = {},      -- [eventId] = { id, player, item, t, phase, by, off }: added by staff (REQ-ITEM-28)
         trades = {},          -- applied trades, for pairing duplicates
         members = {},         -- [player] = true: roster members (REQ-ROLE-10)
         verdicts = verdicts or {}, -- [eventId] = { ok, reason, invalid, note, dup = id of the event it repeats }
@@ -155,16 +158,28 @@ K.BIS_ADD = {
     end,
 }
 
+-- REQ-BIS-17: has the item dropped in a raid of the current phase? A copy without a holder was wrongly recorded.
+local function dropped(S, item)
+    for _, c in pairs(S.copies) do
+        local raid = c.item == item and c.holder and c.raid and S.raids[c.raid]
+        if raid and not raid.deleted and raid.phase == S.phase.n then return true end
+    end
+    return false
+end
+Replay.Dropped = dropped
+
 K.BIS_REMOVE_REQ = {
-    check = function(d) return isItem(d.item) end,
+    check = function(d) return isItem(d.item) and (d.why == nil or Rules.IsReason(d.why)) end,
     apply = function(S, ev, id)
         if not isMember(S, ev.a) then return "not on roster" end -- REQ-BIS-15
+        if ev.d.why then S.reasonRule = true elseif S.reasonRule then return "reason missing" end -- REQ-BIS-16
         local l = S.lists[ev.a]
         if not (l and l.items[ev.d.item]) then return "not on list" end
+        if ev.d.why and dropped(S, ev.d.item) then return "item dropped" end -- REQ-BIS-17, -18
         for _, r in pairs(S.requests) do
             if r.status == "pending" and r.player == ev.a and r.item == ev.d.item then return "already requested" end
         end
-        S.requests[id] = { id = id, player = ev.a, item = ev.d.item, status = "pending", t = ev.t }
+        S.requests[id] = { id = id, player = ev.a, item = ev.d.item, status = "pending", t = ev.t, why = ev.d.why }
     end,
 }
 
@@ -175,6 +190,7 @@ K.BIS_REMOVE_OK = {
         local r = S.requests[ev.d.req]
         if not r or r.status ~= "pending" then return "no pending request" end
         if r.player == ev.a then return "own request" end -- REQ-BIS-07 (assumption)
+        if r.why and dropped(S, r.item) then return "item dropped" end -- REQ-BIS-17, -18
         local l = S.lists[r.player]
         if l and l.items[r.item] then
             l.items[r.item] = nil
@@ -535,6 +551,7 @@ K.LOOT_FIX = {
         if not copy then return "unknown item copy" end
         copy.holder, copy.receiver = ev.d.player, ev.d.player
         copy.fixedBy, copy.via, copy.held = ev.a, "fix", nil -- REQ-ITEM-19: a fix ends the hold
+        copy.otherOff = nil -- REQ-ITEM-27
         step(copy, { k = "fix", t = ev.t, p = ev.d.player, by = ev.a })
         if copy.de then -- REQ-LOOT-51: the correction decides again who has it
             local raid = copy.raid and S.raids[copy.raid]
@@ -653,6 +670,7 @@ K.TRADE = {
                 if c then
                     step(c, { k = "trade", t = ev.t, from = from, p = to })
                     c.holder, c.phase, c.via, c.held, c.de = to, S.phase.n, "trade", nil, nil
+                    c.otherOff = nil -- REQ-ITEM-27
                     deSettle(S, c, ev.t) -- REQ-LOOT-54: traded to the disenchanter
                     moved[#moved + 1] = item
                 end
@@ -674,6 +692,40 @@ K.PHASE_START = {
         for _, r in pairs(S.requests) do
             if r.status == "pending" then r.status = "lapsed" end
         end
+    end,
+}
+
+-- REQ-ITEM-26: an item that never counts as outside the prio, for everyone (crafting materials); latest wins.
+K.OTHER_IGNORE = {
+    check = function(d) return isItem(d.item) and type(d.ignored) == "boolean" end,
+    apply = function(S, ev)
+        if not isStaff(S, ev.a) then return "officer only" end
+        S.ignored[ev.d.item] = ev.d.ignored or nil
+    end,
+}
+
+-- REQ-ITEM-27: one entry off a player's list of items outside the prio, or back on it. key: copy key or OTHER_ADD id.
+K.OTHER_REMOVE = {
+    check = function(d)
+        return type(d.key) == "string" and d.key ~= "" and #d.key <= 200 and isName(d.player) and type(d.removed) == "boolean"
+    end,
+    apply = function(S, ev)
+        if not isStaff(S, ev.a) then return "officer only" end
+        local d = ev.d
+        local copy, added = S.copies[d.key], S.otherAdded[d.key]
+        if not copy and not added then return "unknown item copy" end
+        if (copy and copy.holder or added and added.player) ~= d.player then return "not this player's item" end
+        if copy then copy.otherOff = d.removed or nil else added.off = d.removed or nil end
+    end,
+}
+
+-- REQ-ITEM-28
+K.OTHER_ADD = {
+    check = function(d) return isItem(d.item) and isName(d.player) end,
+    apply = function(S, ev, id)
+        if not isStaff(S, ev.a) then return "officer only" end
+        if S.ignored[ev.d.item] then return "item ignored" end
+        S.otherAdded[id] = { id = id, player = ev.d.player, item = ev.d.item, t = ev.t, phase = S.phase.n, by = ev.a }
     end,
 }
 

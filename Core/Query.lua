@@ -9,6 +9,7 @@ Q.Setting = Replay.Setting
 Q.IsOwner = Replay.IsOwner
 Q.IsStaff = Replay.IsStaff
 Q.IsMember = Replay.IsMember
+Q.Dropped = Replay.Dropped -- REQ-BIS-17
 
 -- Roster members, sorted (REQ-ROLE-10).
 function Q.Raiders(S)
@@ -242,6 +243,50 @@ function Q.ToHandOut(S, me, raidId, item)
     table.sort(out, function(a, b) return a.key < b.key end)
     return out
 end
+
+-- When the holder got a copy (REQ-ITEM-25).
+local function gotT(S, c)
+    if c.via == "trade" then
+        for i = #(c.history or {}), 1, -1 do
+            if c.history[i].k == "trade" then return c.history[i].t end
+        end
+    end
+    local raid = c.addedBy and c.raid and S.raids[c.raid]
+    return raid and raid.startT or c.t or 0
+end
+
+-- REQ-ITEM-25: what a player got this phase outside their prio: { { item, key, t, by } }, newest first; by: the officer
+-- who added it by hand. Second result: the entries an officer removed (REQ-ITEM-27). Ignored items are in neither.
+function Q.OtherItems(S, player)
+    local got = {}
+    for _, c in pairs(S.copies) do
+        if c.holder == player and c.phase == S.phase.n and not c.held and not c.de and live(S, c)
+            and not toHandOut(S, player, c) then
+            got[#got + 1] = { item = c.item, key = c.key, t = gotT(S, c), off = c.otherOff }
+        end
+    end
+    for id, e in pairs(S.otherAdded) do -- REQ-ITEM-28
+        if e.player == player and e.phase == S.phase.n then
+            got[#got + 1] = { item = e.item, key = id, t = e.t, by = e.by, off = e.off }
+        end
+    end
+    table.sort(got, function(a, b)
+        if a.t ~= b.t then return a.t < b.t end
+        return a.key < b.key
+    end)
+    local out, removed, counted = {}, {}, {}
+    for _, e in ipairs(got) do
+        if not e.by and Q.OnList(S, player, e.item) and not counted[e.item] then
+            counted[e.item] = true -- the received BiS item (REQ-ITEM-14)
+        elseif not S.ignored[e.item] then -- REQ-ITEM-26
+            table.insert(e.off and removed or out, 1, e)
+        end
+    end
+    return out, removed
+end
+
+-- REQ-ITEM-26: sorted item ids.
+function Q.IgnoredItems(S) return U.Keys(S.ignored) end
 
 -- When copies of the item from the raid reached each player for good: { [player] = { times, ascending } }. A copy
 -- that is then held for a roll-off or disenchanted doesn't count (REQ-LOOT-62).

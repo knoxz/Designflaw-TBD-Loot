@@ -86,6 +86,23 @@ function SyncLogic.IsOutsider(S, me)
     return S.roster ~= nil and not ns.Query.IsInsider(S, me)
 end
 
+-- REQ-SYNC-23: the character of this account through whom an outsider may view the roster: another own character who is
+-- an insider, members before staff without a list, then the one played last, then by name. nil: nobody, or no outsider.
+-- chars: { [name] = time last played }
+function SyncLogic.Viewer(S, me, chars)
+    if not SyncLogic.IsOutsider(S, me) then return nil end
+    local best, bestMember
+    for _, name in ipairs(ns.U.Keys(chars or {})) do
+        if name ~= me and ns.Query.IsInsider(S, name) then
+            local member = ns.Query.IsMember(S, name) and true or false
+            if not best or (member and not bestMember) or (member == bestMember and chars[name] > chars[best]) then
+                best, bestMember = name, member
+            end
+        end
+    end
+    return best
+end
+
 -- REQ-SYNC-14: never offer a new roster while others clearly have a log we can't get.
 function SyncLogic.MayCreateRoster(S, logCount, outsiderMarker, remoteHasLog)
     if S.roster then return false end

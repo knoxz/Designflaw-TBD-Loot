@@ -114,6 +114,23 @@ T.add("REQ-SYNC-13 REQ-SYNC-14", "outsider detection and when a roster may be cr
     T.eq(SL.MayCreateRoster(w:state(), 4, true, true), true, "deleted roster with a full log")
 end)
 
+T.add("REQ-SYNC-23", "an outsider views through another own character who is an insider", function()
+    local w = T.World()
+    local X, Y = "Xena Outsider", "Yara Outsider"
+    T.eq(SL.Viewer(w:state(), X, { [A] = 1 }), nil, "no roster")
+    T.Roster(w, nil, { A, B })
+    local s = w:state()
+    T.eq(SL.Viewer(s, X, { [X] = 9, [Y] = 8 }), nil, "no insider on the account")
+    T.eq(SL.Viewer(s, X, nil), nil)
+    T.eq(SL.Viewer(s, X, { [X] = 9, [A] = 1 }), A)
+    T.eq(SL.Viewer(s, A, { [A] = 1, [B] = 2 }), nil, "insiders are no viewers")
+    T.eq(SL.Viewer(s, X, { [A] = 1, [B] = 2 }), B, "played last")
+    T.eq(SL.Viewer(s, X, { [A] = 1, [T.OFFICER] = 2 }), A, "a member before an officer without a list")
+    T.eq(SL.Viewer(s, X, { [T.OFFICER] = 2 }), T.OFFICER)
+    w:ev(T.OWNER, "MEMBER_REMOVE", { player = A })
+    T.eq(SL.Viewer(w:state(), X, { [A] = 1 }), nil, "removed from the roster")
+end)
+
 T.add("REQ-SYNC-17", "peer status: only fresh, online insiders count; same, behind, ahead, differs", function()
     local peers = {
         [A] = { c = "x", cnt = 5, ver = "1", at = 1000 },             -- same

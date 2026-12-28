@@ -51,6 +51,7 @@ tests\test_testmode.lua
 
 Game\Env.lua
 Game\Store.lua
+Game\View.lua
 Comm\Sync.lua
 Comm\RaidComm.lua
 Game\Raid.lua
@@ -61,6 +62,7 @@ Game\Trade.lua
 UI\Theme.lua
 UI\Widgets.lua
 UI\Main.lua
+UI\OtherItems.lua
 UI\TabBis.lua
 UI\TabRoster.lua
 UI\TabLoot.lua

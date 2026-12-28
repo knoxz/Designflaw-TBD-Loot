@@ -36,8 +36,22 @@ Rules.KINDS = {
     RAID_START = true, RAID_CLOSE = true, ATTEND = true, BENCH = true, UNBENCH = true,
     LOOT_RECEIVE = true, LOOT_ASSIGN = true, TRADE = true, PHASE_START = true,
     RAID_MODE = true, ROLL_RESULT = true, WRONG_NEED = true, LOOT_HOLD = true, DISENCHANT = true,
-    ROLL_WINNERS = true, RAID_ATTENDANCE = true,
+    ROLL_WINNERS = true, RAID_ATTENDANCE = true, OTHER_IGNORE = true, OTHER_REMOVE = true, OTHER_ADD = true,
 }
+
+-- REQ-BIS-16: the reason of a removal request.
+Rules.REASON_LETTERS, Rules.REASON_BYTES = 100, 400
+
+function Rules.IsReason(v)
+    return type(v) == "string" and #v <= Rules.REASON_BYTES and v:find("[^ ]") ~= nil and not v:find("[%z\1-\31\127|]")
+end
+
+-- Typed text as a valid reason: links become their text, codes and outer spaces go. nil when nothing is left.
+function Rules.CleanReason(text)
+    local s = tostring(text or ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn.-:", "")
+        :gsub("|r", ""):gsub("|", ""):gsub("[%z\1-\31\127]", " "):gsub("^ +", ""):gsub(" +$", "")
+    return Rules.IsReason(s) and s or nil
+end
 
 Rules.LOOT_MODES = { gate = true, collect = true } -- REQ-LOOT-03
 Rules.ML_MODES = { spot = true, later = true }    -- REQ-LOOT-22

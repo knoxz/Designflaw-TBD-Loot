@@ -1,15 +1,16 @@
 -- Roster tab (REQ-UI-03): roster members with attendance, tier, received, penalty and list;
 -- staff keep the member list (REQ-ROLE-10, REQ-RAID-14), the owner keeps the officers.
 local _, ns = ...
-local Theme, W, Env, Store, Q, L, UI, Names = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI, ns.Names
+local Theme, W, Env, Store, Q, L, UI, Names = ns.Theme, ns.W, ns.Env, ns.View, ns.Query, ns.L, ns.UI, ns.Names -- Store: the view (REQ-UI-31)
 
 local COLS = {
-    { key = "COL_PLAYER", x = 6, w = 170 },
-    { key = "COL_ATTENDANCE", x = 180, w = 90 },
-    { key = "COL_TIER", x = 272, w = 40 },
-    { key = "COL_RECEIVED", x = 316, w = 64 },
-    { key = "COL_PENALTY", x = 384, w = 40 },
-    { key = "COL_PRIO", x = 428, w = 40 },
+    { key = "COL_PLAYER", x = 6, w = 158 },
+    { key = "COL_ATTENDANCE", x = 168, w = 78 },
+    { key = "COL_TIER", x = 250, w = 36 },
+    { key = "COL_RECEIVED", x = 290, w = 60 },
+    { key = "COL_OTHER", x = 354, w = 44 }, -- REQ-UI-28
+    { key = "COL_PENALTY", x = 404, w = 30 },
+    { key = "COL_PRIO", x = 438, w = 32 },
     { key = "COL_LIST", x = 474, w = 170 },
 }
 -- REQ-UI-21: the list column holds as many icons as fit before the remove button; longer lists end in a "+n" chip.
@@ -27,6 +28,7 @@ local function iconsThatFit(row, staff)
 end
 
 local function inGuild(name)
+    if Store.Guild() ~= ns.Store.Guild() then return true end -- viewing another guild's roster (REQ-UI-31)
     local names = Env.GuildNames()
     if #names == 0 then return true end -- guild roster not loaded yet: don't flag anyone
     for _, n in ipairs(names) do
@@ -131,6 +133,8 @@ local function build(f)
                 row.cells[i] = t
             end
         end
+        row.other = ns.OtherItems.Button(row, COLS[5].w) -- REQ-UI-29
+        row.other:SetPoint("LEFT", COLS[5].x, 0)
         row.icons = {}
         for i = 1, MAX_ICONS do
             local b = W.ItemIconButton(row, ICON)
@@ -171,8 +175,9 @@ local function build(f)
         local tierColor = info.tier == 1 and "good" or (info.tier == 2 and "warn" or "dim")
         row.cells[3]:SetText(Theme.Color(tierColor, info.tier))
         row.cells[4]:SetText(info.received)
-        row.cells[5]:SetText(info.penalty > 0 and ("+" .. info.penalty) or "0")
-        row.cells[6]:SetText(Theme.Color("accent2", info.base))
+        row.other:SetPlayer(info.player)
+        row.cells[6]:SetText(info.penalty > 0 and ("+" .. info.penalty) or "0")
+        row.cells[7]:SetText(Theme.Color("accent2", info.base))
         local staff = Store.IsStaff()
         local list = info.list
         local fit = iconsThatFit(row, staff)

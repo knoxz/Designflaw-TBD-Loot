@@ -156,3 +156,76 @@ T.add("REQ-BIS-12", "no list without a roster", function()
     local e = w:ev(A, "BIS_ADD", { item = 1 })
     T.eq(w:verdict(e).reason, "no roster")
 end)
+
+T.add("REQ-BIS-16", "a removal request needs a reason", function()
+    local w = T.World()
+    T.Roster(w)
+    for i = 1, 3 do w:ev(A, "BIS_ADD", { item = i }) end
+    T.eq(w:okay(w:ev(A, "BIS_REMOVE_REQ", { item = 1 })), true, "older addon, before the first reason")
+    for _, bad in ipairs({ "", "   ", 5, "a|cffff0000b", "a\nb", ("x"):rep(401) }) do
+        T.eq(w:verdict(w:ev(A, "BIS_REMOVE_REQ", { item = 2, why = bad })).reason, "invalid data")
+    end
+    -- someone who is not on the roster doesn't switch the rule on
+    w:ev("Zed Stranger", "BIS_REMOVE_REQ", { item = 2, why = "x" })
+    T.eq(w:state().reasonRule, nil)
+    local req = w:ev(A, "BIS_REMOVE_REQ", { item = 2, why = "Für Heiler besser" })
+    T.eq(w:okay(req), true)
+    T.eq(w:state().requests[Id(req.a, req.n)].why, "Für Heiler besser")
+    T.eq(w:verdict(w:ev(A, "BIS_REMOVE_REQ", { item = 3 })).reason, "reason missing")
+    -- what the player typed
+    local clean = ns.Rules.CleanReason
+    T.eq(clean("  nerfed "), "nerfed")
+    T.eq(clean(" \n "), nil)
+    T.eq(clean(nil), nil)
+    T.eq(clean("|cffa335ee|Hitem:19019::::|h[Thunderfury]|h|r is better"), "[Thunderfury] is better")
+    T.eq(clean("|cnIQ4:|Hitem:19019::::|h[Thunderfury]|h|r"), "[Thunderfury]")
+end)
+
+T.add("REQ-BIS-17", "an item that dropped can't be removed", function()
+    local w = T.World()
+    T.Roster(w)
+    for i = 1, 3 do w:ev(A, "BIS_ADD", { item = i }) end
+    local early = w:ev(A, "BIS_REMOVE_REQ", { item = 1, why = "x" })
+    local rid = Id(early.a, early.n)
+    local r = w:ev(T.OFFICER, "RAID_START")
+    local raid = Id(r.a, r.n)
+    -- someone else gets both; item 2 is asked for after the drop
+    for i = 1, 2 do w:ev(T.OFFICER, "LOOT_RECEIVE", { raid = raid, item = i, player = "Bert Beta", seq = 1 }) end
+    T.eq(w:verdict(w:ev(A, "BIS_REMOVE_REQ", { item = 2, why = "x" })).reason, "item dropped")
+    T.eq(w:verdict(w:ev(T.OFFICER, "BIS_REMOVE_OK", { req = rid })).reason, "item dropped")
+    T.eq(Q.OnList(w:state(), A, 1), true)
+    T.eq(w:state().requests[rid].status, "pending")
+    T.eq(w:okay(w:ev(T.OFFICER, "BIS_REMOVE_DECLINE", { req = rid })), true)
+    T.eq(w:okay(w:ev(A, "BIS_REMOVE_REQ", { item = 3, why = "x" })), true, "not dropped")
+    -- a drop on nobody's list counts too, also for a list it joins later
+    w:ev(T.OFFICER, "LOOT_RECEIVE", { raid = raid, item = 9, player = "Bert Beta", seq = 1 })
+    w:ev(T.OFFICER, "RAID_CLOSE", { raid = raid })
+    w:ev(A, "BIS_ADD", { item = 9 })
+    T.eq(w:verdict(w:ev(A, "BIS_REMOVE_REQ", { item = 9, why = "x" })).reason, "item dropped")
+    -- wrongly recorded, or a deleted raid: not dropped
+    w:ev(T.OFFICER, "LOOT_FIX", { key = ns.Replay.CopyKey(raid, 9, "Bert Beta", 1) })
+    T.eq(Q.Dropped(w:state(), 9), false)
+    T.eq(Q.Dropped(w:state(), 2), true)
+    w:ev(T.OFFICER, "RAID_DELETE", { raid = raid })
+    T.eq(Q.Dropped(w:state(), 2), false)
+    w:ev(T.OFFICER, "RAID_RESTORE", { raid = raid })
+    T.eq(Q.Dropped(w:state(), 2), true)
+    -- a new phase starts over, even when the old copy changes hands
+    w:ev(T.OFFICER, "PHASE_START", {})
+    w:ev(A, "TRADE", { p1 = A, p2 = "Bert Beta", i1 = {}, i2 = { 2 } })
+    w:ev(A, "BIS_ADD", { item = 2 })
+    T.eq(w:okay(w:ev(A, "BIS_REMOVE_REQ", { item = 2, why = "x" })), true)
+end)
+
+T.add("REQ-BIS-18", "removals from before the rule stay valid", function()
+    local w = T.World()
+    T.Roster(w)
+    w:ev(A, "BIS_ADD", { item = 1 })
+    w:ev(A, "BIS_ADD", { item = 2 })
+    local r = w:ev(T.OFFICER, "RAID_START")
+    w:ev(T.OFFICER, "LOOT_RECEIVE", { raid = Id(r.a, r.n), item = 1, player = "Bert Beta", seq = 1 })
+    local old = w:ev(A, "BIS_REMOVE_REQ", { item = 1 })
+    w:ev(T.OFFICER, "BIS_REMOVE_OK", { req = Id(old.a, old.n) })
+    w:ev(A, "BIS_REMOVE_REQ", { item = 2, why = "x" }) -- the rule starts here
+    T.eq(Q.OnList(w:state(), A, 1), false)
+end)

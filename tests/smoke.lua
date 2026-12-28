@@ -336,12 +336,14 @@ assert(tip[2] and tip[2]:find("75 %", 1, true), "tier header tip")
 ro.heads.COL_PENALTY.hit.scripts.OnEnter(ro.heads.COL_PENALTY.hit)
 assert(tip[2]:find("4", 1, true), "penalty header tip uses penaltyWeeks: " .. tip[2])
 ro.list.rows[1].scripts.OnEnter(ro.list.rows[1])
-assert(#tip == 7 and tip[2]:find(ns.L.TIER_N:format(1), 1, true) and tip[3] == ns.L.TIP_ATT_NONE, -- REQ-PRIO-13
+assert(#tip == 9 and tip[8] == ns.L.TIP_OTHER:format(0) and tip[2]:find(ns.L.TIER_N:format(1), 1, true) and tip[3] == ns.L.TIP_ATT_NONE, -- REQ-PRIO-13
     "row breakdown: " .. table.concat(tip, " / "))
 ro.heads.COL_ATTENDANCE.hit.scripts.OnEnter(ro.heads.COL_ATTENDANCE.hit)
 assert(tip[3] == ns.L.TIP_GRACE:format(2), "attendance header names the uncounted weeks")
 ro.heads.COL_TIER.hit.scripts.OnEnter(ro.heads.COL_TIER.hit)
 assert(tip[3] == ns.L.TIP_MIN_WEEKS:format(4), "tier header names the wait")
+ro.heads.COL_OTHER.hit.scripts.OnEnter(ro.heads.COL_OTHER.hit)
+assert(tip[2] == ns.L.TIP_COL_OTHER, "other header tip")
 do -- REQ-UI-19: class colours, role tag, nesting
     fire("GUILD_ROSTER_UPDATE")
     assert(G.TBDLootDB.classes["Design Paws"] == "MAGE" and G.TBDLootDB.classes["Design Frost"] == "DRUID", "classes learnt")
@@ -362,17 +364,28 @@ local function pending() return #ns.Query.PendingRequests(ns.Store.State()) end
 ns.UI.Show("bis")
 local bisRow = ns.UI.pages.bis.frame.list.rows[1]
 assert(bisRow.remove.text.text == ns.L.REQUEST_REMOVAL, "request label: " .. tostring(bisRow.remove.text.text))
-click(bisRow.remove)
+click(bisRow.remove) -- asks for a reason first (REQ-BIS-16)
+local ask = G.TBDLootConfirm
+assert(ask.shown and ask.edit.shown and not ask.yes.enabled and pending() == 0, "reason asked, Yes waits")
+local function giveReason(text)
+    ask.edit:SetText(text); ask.edit.scripts.OnTextChanged(ask.edit, true)
+    click(ask.yes)
+end
+giveReason(" better with 8/8 ")
 assert(pending() == 1, "request pending")
+assert(ns.Query.LastRequest(ns.Store.State(), "Design Paws", 19019).why == "better with 8/8", "reason recorded")
 ns.UI.Show("bis")
 assert(bisRow.remove.text.text == ns.L.CANCEL_REQUEST, "cancel label")
 click(bisRow.remove)
 assert(pending() == 0, "request cancelled")
 -- and again from the Raid tab, where the own request shows "Cancel"
-ns.UI.Show("bis"); click(bisRow.remove)
+ns.UI.Show("bis"); click(bisRow.remove); giveReason("nerfed")
 ns.UI.Show("raid")
 local reqRow = ns.UI.pages.raid.frame.requests[1]
 assert(reqRow.approve.text.text == ns.L.CANCEL_REQUEST_SHORT, "raid tab cancel label")
+assert(reqRow.why.text == "nerfed", "reason shown to officers: " .. reqRow.why.text)
+reqRow.scripts.OnEnter(reqRow)
+assert(tip[2] == "nerfed", "whole reason on hover")
 click(reqRow.approve)
 assert(pending() == 0, "request cancelled from raid tab")
 assert(ns.Query.OnList(ns.Store.State(), "Design Paws", 19019), "item stays listed")
@@ -382,7 +395,7 @@ local B = "Bert Beta"
 local other = ns.Log.New({ events = {}, forks = {}, tampered = {} })
 for _, ev in ipairs(ns.Store.Log():Sorted()) do other:Add(ev) end
 local e1 = other:Create(B, "BIS_ADD", { item = 19019 }, ns.Env.Now())
-local e2 = other:Create(B, "BIS_REMOVE_REQ", { item = 19019 }, ns.Env.Now())
+local e2 = other:Create(B, "BIS_REMOVE_REQ", { item = 19019, why = "x" }, ns.Env.Now())
 assert(ns.Store.Ingest({ e1, e2 }).new == 2, "foreign events ingested")
 assert(pending() == 1, "foreign request pending")
 ns.UI.Show("raid")
@@ -391,12 +404,27 @@ click(reqRow.decline)
 local last = ns.Query.LastRequest(ns.Store.State(), B, 19019)
 assert(last.status == "declined" and last.by == "Design Paws", "declined by owner")
 assert(ns.Query.OnList(ns.Store.State(), B, 19019), "declined item stays listed")
+-- Bert asks again before the raid; the item then drops (REQ-BIS-17)
+for _, ev in ipairs(ns.Store.Log():Sorted()) do other:Add(ev) end
+ns.Store.Ingest({ other:Create(B, "BIS_REMOVE_REQ", { item = 19019, why = "x" }, ns.Env.Now()) })
+assert(pending() == 1, "asked again")
+ns.UI.Show("raid")
+assert(reqRow.approve.enabled, "not dropped yet: can be approved")
 ns.Raid.Start()
 local S = ns.Store.State()
 assert(S.activeRaid, "raid started")
 fire("CHAT_MSG_LOOT", "Ihr erhaltet Beute: |cffa335ee|Hitem:19019::::|h[Thunderfury]|h|r.")
 S = ns.Store.State()
 assert(ns.Query.ReceivedCount(S, "Design Paws") == 1, "received via loot message")
+ns.UI.Show("bis") -- REQ-BIS-17
+assert(not bisRow.remove.enabled and bisRow.state.text:find(ns.L.DROPPED_NO_REMOVAL, 1, true), "dropped: no removal")
+do -- a request from before the drop: decline only
+    ns.UI.Show("raid")
+    assert(pending() == 1, "request from before the drop is pending")
+    assert(not reqRow.approve.enabled and reqRow.decline.enabled, "dropped: decline only")
+    click(reqRow.decline)
+    assert(pending() == 0, "declined after the drop")
+end
 for _, key in ipairs(ns.UI.order) do ns.UI.Show(key) end
 do -- REQ-UI-16: received icons carry a check badge and a tooltip line; open ones stay in full colour
     ns.UI.Show("roster")
@@ -532,6 +560,90 @@ do
     local block = G.TBDLootLootPanel.rows[2]
     local line = block.lines[1]
     assert(block.shown and line.shown and line.cand and line.cand.player == ns.Env.Me(), "candidate line in the panel")
+    do -- REQ-UI-28: items outside the prio on a free roll, in the panel, the Loot tab and the Roster tab
+        local real = ns.Query.OtherItems
+        ns.Query.OtherItems = function()
+            local out = {}
+            for i = 1, 14 do out[i] = { item = 30000, key = tostring(i), t = 1700000000 } end
+            return out
+        end
+        ns.LootPanel.Refresh()
+        assert(line.other.text.text == ns.L.PANEL_OTHER:format(14), "panel count: " .. line.other.text.text)
+        local function checkTip(row, where)
+            row.scripts.OnEnter(row)
+            local all = table.concat(tip, "\n")
+            assert(all:find(ns.L.TIP_OTHER:format(14), 1, true) and tip[#tip - 1] == ns.L.TIP_OTHER_MORE:format(2), where .. ": " .. all)
+            assert(tip[#tip - 2] == ns.W.ItemLink(30000) .. " | " .. ns.UI.Time(1700000000), where .. " item and date: " .. tip[#tip - 2])
+        end
+        checkTip(line, "panel")
+        ns.LootTab.Show(30000)
+        local row = lt.list.rows[1]
+        assert(row.info.player == ns.Env.Me() and not row.info.tier, "free roll row")
+        assert(row.other.text.text == "14" and row.cells[8].text:find("77", 1, true), "Loot tab count and roll")
+        checkTip(row, "Loot tab")
+        ns.UI.Show("roster")
+        assert(ro.list.rows[1].other.text.text == "14", "Roster count")
+        checkTip(ro.list.rows[1], "Roster tab")
+        ns.Query.OtherItems = real
+        ns.LootPanel.Refresh()
+        -- REQ-UI-29: the window behind the number; Bert has nothing yet
+        ns.UI.Show("roster")
+        local bert
+        for _, r in ipairs(ro.list.rows) do if r.player == "Bert Beta" then bert = r end end
+        bert.other.scripts.OnEnter(bert.other)
+        assert(tip[1]:find("Bert Beta", 1, true), "the number keeps the row's tooltip")
+        click(bert.other)
+        local win = G.TBDLootOtherItems
+        assert(win.shown and win.empty.shown and win.add.shown and not win.hidden.shown, "empty window, staff controls")
+        local function counted() return #ns.Query.OtherItems(ns.Store.State(), "Bert Beta") end
+        win.edit:SetText("nonsense"); click(win.add)
+        assert(counted() == 0 and printed[#printed]:find(ns.L.ADD_ITEM_HINT, 1, true), "no item typed")
+        win.edit:SetText("30077"); click(win.add)
+        local w1 = win.list.rows[1]
+        assert(counted() == 1 and w1.shown and win.edit.text == "" and bert.other.text.text == "1", "added, number follows")
+        assert(w1.info.text:find("Design Paws", 1, true) and w1.remove.shown and not w1.back.shown, "who added it: " .. w1.info.text)
+        click(w1.remove)
+        assert(counted() == 0 and win.hidden.shown and not w1.shown, "removed")
+        click(win.hidden)
+        assert(w1.shown and w1.back.shown and not w1.remove.shown, "removed entry listed")
+        click(w1.back)
+        assert(counted() == 1 and w1.ignore.shown, "back again")
+        click(w1.ignore)
+        assert(counted() == 1 and G.TBDLootConfirm.shown, "ignoring asks first")
+        click(G.TBDLootConfirm.yes)
+        assert(counted() == 0 and w1.back.entry.state == "ignored", "ignored for everyone")
+        win.edit:SetText("30077"); click(win.add)
+        assert(printed[#printed]:find("30077", 1, true), "says it is ignored")
+        click(w1.back)
+        assert(counted() == 1, "counts again")
+        local realStaff = ns.Store.IsStaff
+        ns.Store.IsStaff = function() return false end
+        ns.OtherItems.Refresh()
+        assert(win.shown and w1.shown and not (w1.remove.shown or w1.ignore.shown or win.add.shown or win.edit.shown), "members only look")
+        ns.Store.IsStaff = realStaff
+        click(w1.remove)
+        click(win.close)
+        assert(not win.shown, "closed")
+        do -- REQ-UI-30: the ignored items in the Manage tab
+            ns.UI.Show("raid")
+            local m = ns.UI.pages.raid.frame
+            assert(m.noIgnored.shown and #m.ignored == 0, "nothing ignored")
+            local height = m.scroll.content.h
+            m.ignoreEdit:SetText("nonsense"); click(m.ignoreAdd)
+            assert(m.noIgnored.shown, "no item typed")
+            for _, id in ipairs({ "30077", "30078", "30078" }) do m.ignoreEdit:SetText(id); click(m.ignoreAdd) end
+            assert(#ns.Query.IgnoredItems(ns.Store.State()) == 2 and m.ignoreEdit.text == "", "two ignored")
+            assert(not m.noIgnored.shown and m.ignored[2].shown and m.ignored[2].name.text:find("30078", 1, true), "listed")
+            assert(m.scroll.content.h > height, "page grows with the list")
+            click(m.ignored[1].back)
+            assert(m.ignored[1].back.item == 30078 and not m.ignored[2].shown, "counts again, list closes the gap")
+            click(m.ignored[1].back)
+            assert(m.noIgnored.shown and m.scroll.content.h == height, "empty again")
+        end
+        for _, ev in ipairs(ns.Store.Log():Sorted()) do
+            if ev.k:find("^OTHER_") then assert(ns.UI.Describe(ev):find("3007[78]"), "log text: " .. ns.UI.Describe(ev)) end
+        end
+    end
     assert(line.roll.text:find("77", 1, true) and line.roll.text:find(ns.L.RO_WINNER_MARK, 1, true), "roll and winner mark")
     assert(line.give.shown and line.give.style == "primary", "Give for the roll-off winner")
     click(line.give)
@@ -1509,6 +1621,101 @@ for _, key in ipairs(ns.UI.order) do
 end
 assert(ns.Store.Author("BIS_ADD", { item = 1 }) == nil, "outsiders author nothing")
 local events = ns.Store.Log():Count()
+
+-- REQ-UI-31, REQ-SYNC-23: Bert is another character of this account, so I may view
+do
+    local L, View, Store, me = ns.L, ns.View, ns.Store, ns.Env.Me()
+    local fr = G.TBDLootFrame
+    local db = G.TBDLootDB
+    assert(db.chars[me], "own character remembered")
+    db.chars[B] = 1
+    local function everyTab(what)
+        assert(not ns.UI.Visible("raid"), what .. ": no Manage tab")
+        for _, key in ipairs(ns.UI.order) do
+            if ns.UI.Visible(key) then
+                ns.UI.Show(key)
+                local nr = ns.UI.pages[key].frame.noRoster
+                assert(not nr.shown, what .. ": page shown: " .. key)
+            end
+        end
+        ns.UI.Show("bis")
+        assert(bf.title.text == L.VIEW_LIST:format(B, #Q.List(View.State(), B), Q.Setting(View.State(), "bisSize")), bf.title.text)
+        assert(not bf.add.enabled and not bf.edit.enabled and not bf.bench.shown, what .. ": nothing to add")
+        for _, row in ipairs(bf.list.rows) do assert(not row.shown or not row.remove.enabled, "no removal") end
+        ns.UI.Show("roster")
+        assert(not ro.bar.shown and not ro.list.rows[1].remove.shown, what .. ": no staff controls")
+        ns.LootTab.Show(19019)
+        local lf = ns.UI.pages.loot.frame
+        assert(lf.list.rows[1] and lf.list.rows[1].shown and not lf.request.shown and not lf.announce.shown, what .. ": prio lookup only")
+        assert(fr.chip.text:find(B, 1, true) and fr.status.text:find(L.VIEW_ONLY, 1, true), what .. ": marked view only")
+        assert(View.Author("BIS_ADD", { item = 1 }) == nil, "authors nothing")
+        assert(not View.IsStaff() and not View.ready, "read only")
+    end
+    everyTab("same guild")
+    assert(Store.Author("BIS_ADD", { item = 1 }) == nil, "still an outsider")
+    assert(not fr.switch.shown, "nothing to switch to")
+    fire("PLAYER_LOGOUT")
+    assert(next(db.guilds.TBD.log.events) and not db.guilds.TBD.runtime.outsider, "the main's log is kept")
+    assert(Store.Log():Count() == events, "nothing added")
+
+    -- the twink is in another guild without a roster: own guild first, the button switches
+    G.GetGuildInfo = function() return "Other" end
+    fire("PLAYER_GUILD_UPDATE")
+    ns.UI.Show("bis")
+    assert(View.Guild() == "Other" and not View.Viewing() and bf.noRoster.shown, "own guild first")
+    assert(fr.switch.shown and fr.switch.text.text == L.VIEW_SWITCH:format("TBD"), "switch offered")
+    click(fr.switch)
+    assert(View.Guild() == "TBD" and Store.Guild() == "Other" and Store.Log():Count() == 0, "only the view changes")
+    everyTab("other guild")
+    -- a running raid of the own roster takes the window back
+    assert(Store.CreateRoster() and Store.Author("MEMBER_ADD", { players = { me } }))
+    assert(View.Viewing() == B, "still viewing")
+    local rev = assert(Store.Author("RAID_START", { mode = "gate", lead = me, ml = "spot" }))
+    assert(Store.State().activeRaid and View.Guild() == "Other" and not View.Viewing(), "own raid first")
+    ns.UI.Refresh()
+    assert(not fr.switch.shown, "no switching during the own raid")
+    Store.Author("RAID_CLOSE", { raid = Store.State().activeRaid })
+    assert(rev and View.Viewing() == B, "view back")
+    ns.UI.Refresh()
+    click(fr.switch)
+    assert(View.Guild() == "Other" and not View.Viewing() and View.ready and View.IsOwner(), "back to the own roster")
+    db.chars[B] = nil
+    assert(#View.Options() == 1, "no insider on the account: not offered")
+
+    -- and the other way round: on the character in TBD, the roster of the one in the other guild
+    local alt = "Alma Alt"
+    assert(Store.Author("MEMBER_ADD", { players = { alt } }))
+    assert(Store.Author("OFFICER_ADD", { player = alt }))
+    assert(Store.Author("OWNER_TRANSFER", { to = alt }))
+    local altLog = ns.Log.New({})
+    for _, ev in ipairs(Store.Log():Sorted()) do altLog:Add(ev) end
+    local function byAlt(kind) return altLog:Create(alt, kind, { player = me }, ns.Env.Now()) end
+    db.chars[alt], db.chars[B] = 2, 1
+    Store.Ingest({ byAlt("OFFICER_REMOVE"), byAlt("MEMBER_REMOVE") })
+    assert(not Store.IsInsider() and View.Viewing() == alt, "only the alt is on it")
+    G.GetGuildInfo = function() return "TBD" end
+    fire("PLAYER_GUILD_UPDATE")
+    ns.UI.Show("roster")
+    assert(View.Guild() == "TBD" and fr.switch.shown and fr.switch.text.text == L.VIEW_SWITCH:format("Other"), "other roster offered")
+    click(fr.switch)
+    assert(View.Guild() == "Other" and View.Viewing() == alt and ro.list.rows[1].shown, "the alt's roster, view only")
+    click(fr.switch)
+    assert(View.Guild() == "TBD", "and back")
+    db.chars[alt] = nil
+
+    -- a twink without a guild sees the saved roster at once
+    db.chars[B] = 1
+    G.IsInGuild = function() return false end
+    local realGuild = Store.Guild
+    Store.Guild = function() return nil end
+    db.guilds.Other = nil
+    everyTab("no guild")
+    Store.Guild = realGuild
+    G.IsInGuild = function() return true end
+    G.GetGuildInfo = function() return "TBD" end
+    fire("PLAYER_GUILD_UPDATE")
+    db.chars[B] = nil
+end
 fire("PLAYER_LOGOUT")
 local gdb = G.TBDLootDB.guilds.TBD
 assert(next(gdb.log) == nil and gdb.runtime.outsider == true and gdb.runtime.streams == nil, "outsider keeps no log")

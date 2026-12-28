@@ -24,7 +24,7 @@ local function printPrio(text)
         Env.Print(L.BAD_ITEM)
         return
     end
-    local r = ns.Prio.ForItem(Store.State(), id, ns.Loot.Present(), Env.Now())
+    local r = ns.Prio.ForItem(ns.View.State(), id, ns.View.Present(), Env.Now()) -- REQ-UI-31
     Env.Print(L.PRIO_FOR:format(ns.W.ItemLink(id)))
     if r.roll then Env.Print(L.NO_CANDIDATES) end
     for _, c in ipairs(r.candidates) do
@@ -103,6 +103,7 @@ Env.On("ADDON_LOADED", function(_, name)
 end)
 
 Env.On("PLAYER_LOGIN", function()
+    Store.NoteCharacter()
     detectGuild()
     if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() elseif GuildRoster then GuildRoster() end
     ns.Sync.Start()

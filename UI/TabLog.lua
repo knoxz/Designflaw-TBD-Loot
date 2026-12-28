@@ -1,7 +1,7 @@
 -- Audit log (REQ-UI-06): every event in global order, newest first, with verdicts and integrity issues.
 -- Repeated reports of one drop or trade share a row (REQ-UI-27).
 local _, ns = ...
-local Theme, W, Store, L, UI = ns.Theme, ns.W, ns.Store, ns.L, ns.UI
+local Theme, W, Store, L, UI = ns.Theme, ns.W, ns.View, ns.L, ns.UI -- Store: the view (REQ-UI-31)
 
 local PAGE = 100
 local page = 1
@@ -10,7 +10,10 @@ local showAll = false
 local function describe(ev)
     local d = ev.d
     local k = ev.k
-    if k == "BIS_ADD" or k == "BIS_REMOVE_REQ" then return W.ItemLink(d.item) end
+    if k == "BIS_ADD" then return W.ItemLink(d.item) end
+    if k == "BIS_REMOVE_REQ" then
+        return W.ItemLink(d.item) .. (ns.Rules.IsReason(d.why) and ": " .. d.why or "") -- REQ-BIS-16
+    end
     if k == "BIS_REMOVE_OK" or k == "BIS_REMOVE_CANCEL" or k == "BIS_REMOVE_DECLINE" then return tostring(d.req) end
     if k == "OFFICER_ADD" or k == "OFFICER_REMOVE" then return UI.Name(d.player) end
     if k == "OWNER_TRANSFER" then return "-> " .. UI.Name(d.to) end
@@ -55,6 +58,13 @@ local function describe(ev)
         return (raid and L.RAID_OF:format(UI.Time(raid.startT)) or tostring(d.raid)) .. ": "
             .. (d.counts and L.RAID_COUNTED or L.RAID_NOT_COUNTED)
     end
+    if k == "OTHER_IGNORE" then return W.ItemLink(d.item) .. ": " .. (d.ignored and L.OTHER_IGNORED or L.OTHER_COUNTS) end
+    if k == "OTHER_ADD" then return "+ " .. W.ItemLink(d.item) .. " -> " .. UI.Name(d.player) end
+    if k == "OTHER_REMOVE" and type(d.key) == "string" then
+        local S = Store.State()
+        local e = S.copies[d.key] or S.otherAdded[d.key]
+        return (d.removed and "- " or "+ ") .. (e and W.ItemLink(e.item) or d.key) .. " -> " .. UI.Name(d.player)
+    end
     if k == "MEMBER_ADD" and type(d.players) == "table" then return "+ " .. UI.Names(d.players) end
     if k == "MEMBER_REMOVE" then return "- " .. UI.Name(d.player) end
     return ""
@@ -89,6 +99,9 @@ local function build(f)
             GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
             GameTooltip:AddLine(self.ev.k .. "  " .. self.id, 1, 1, 1)
             GameTooltip:AddLine("lamport " .. self.ev.l .. "  hash " .. self.ev.h, 0.7, 0.7, 0.7)
+            if self.ev.k == "BIS_REMOVE_REQ" and ns.Rules.IsReason(self.ev.d.why) then
+                GameTooltip:AddLine(L.REASON .. ": " .. self.ev.d.why, 0.8, 0.8, 0.9, true)
+            end
             if self.double then GameTooltip:AddLine(L.LOG_DOUBLE, 0.8, 0.8, 0.9, true) end
             if self.also then
                 local names = {}

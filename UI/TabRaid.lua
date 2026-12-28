@@ -1,6 +1,6 @@
 -- Manage tab, formerly "Raid" (REQ-UI-05, shown to staff only: REQ-UI-17): raid start/close, bench, removal approvals, phase, settings, sync status.
 local _, ns = ...
-local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI
+local Theme, W, Env, Store, Q, L, UI = ns.Theme, ns.W, ns.Env, ns.View, ns.Query, ns.L, ns.UI -- Store: the view (REQ-UI-31)
 
 local SETTING_KEYS = { "bisSize", "penaltyWeeks", "windowWeeks", "graceWeeks", "minWeeks", "minGuild", "minQuality", "rollSeconds",
     "armorRule" }
@@ -67,6 +67,31 @@ local function labelHit(parent, label)
     hit:EnableMouse(true)
     return hit
 end
+
+-- REQ-UI-30: the i-th line of the ignored items, made on demand.
+local IGNORED_H = 28
+local function ignoredRow(f, i)
+    local row = f.ignored[i]
+    if row then return row end
+    row = CreateFrame("Frame", nil, f.lower)
+    row:SetSize(620, IGNORED_H - 4)
+    row:SetPoint("TOPLEFT", 0, -(f.ignoredTop + (i - 1) * IGNORED_H))
+    row.icon = W.ItemIconButton(row, 22)
+    row.icon:SetPoint("LEFT", 2, 0)
+    row.name = W.Text(row, 12, "text")
+    row.name:SetPoint("LEFT", 32, 0)
+    row.name:SetWidth(440)
+    W.ItemHover(row) -- REQ-UI-20
+    row.back = W.Button(row, L.OTHER_BACK, 120, function(self)
+        Store.Author("OTHER_IGNORE", { item = self.item, ignored = false })
+    end)
+    row.back:SetPoint("RIGHT")
+    row.back:SetHeight(22)
+    f.ignored[i] = row
+    return row
+end
+
+local REQUEST_H = 42 -- a removal request: player and item, the reason below
 
 local function build(f)
     local scroll = W.Scroll(f)
@@ -213,10 +238,18 @@ local function build(f)
     f.requestsTop = y
     for i = 1, 6 do
         local row = CreateFrame("Frame", nil, c)
-        row:SetSize(620, 26)
+        row:SetSize(620, REQUEST_H - 4)
         at(row)
         row.text = W.Text(row, 12, "text")
-        row.text:SetPoint("LEFT")
+        row.text:SetPoint("TOPLEFT", 0, -3)
+        row.why = W.Text(row, 11, "dim") -- REQ-BIS-16
+        row.why:SetPoint("TOPLEFT", 0, -21)
+        row.why:SetWidth(400)
+        row:EnableMouse(true)
+        row:SetScript("OnEnter", function(self) -- the whole reason
+            if self.reason then textTip(L.REASON, self.reason)(self) end
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
         W.ItemHover(row) -- REQ-UI-20
         row.approve = W.Button(row, L.APPROVE, 100, function(self)
             Store.Author(self.own and "BIS_REMOVE_CANCEL" or "BIS_REMOVE_OK", { req = self.req })
@@ -229,7 +262,7 @@ local function build(f)
         row.decline:SetPoint("RIGHT", row.approve, "LEFT", -8, 0)
         row.decline:SetHeight(22)
         f.requests[i] = row
-        y = y + 28
+        y = y + REQUEST_H
     end
     f.noRequests = W.Text(c, 12, "dim"); f.noRequests:SetText("-")
     f.noRequests:SetPoint("TOPLEFT", f.requests[1], "TOPLEFT", 0, -4)
@@ -280,6 +313,33 @@ local function build(f)
     end
     y = y + 10
 
+    -- ignored items (REQ-UI-30)
+    h = UI.Heading(c, L.IGNORED_ITEMS); at(h); y = y + 26
+    local note = W.Text(c, 11, "dim"); at(note); note:SetWidth(620); note:SetWordWrap(true)
+    note:SetJustifyV("TOP"); note:SetHeight(28); note:SetText(L.IGNORED_ITEMS_INFO); y = y + 34
+    f.ignoreEdit = W.Edit(c, 340, L.ADD_ITEM_HINT); at(f.ignoreEdit)
+    local function ignore()
+        if not Store.IsStaff() or not Store.ready then return end
+        local item = Env.ParseItem(f.ignoreEdit:GetText())
+        if not item then return Env.Print(L.ADD_ITEM_HINT) end
+        if Store.State().ignored[item] or Store.Author("OTHER_IGNORE", { item = item, ignored = true }) then
+            f.ignoreEdit:SetText("")
+        end
+    end
+    f.ignoreEdit.onEnter = ignore
+    f.ignoreAdd = W.Button(c, L.OTHER_IGNORE, 110, ignore, "primary"); at(f.ignoreAdd, 348)
+    f.ignoreAdd.tooltip = L.OTHER_IGNORE_TIP
+    y = y + 34
+    f.ignored, f.ignoredTop = {}, y
+    f.noIgnored = W.Text(c, 12, "dim"); at(f.noIgnored, 0, 4); f.noIgnored:SetText("-")
+
+    -- everything below moves with the number of ignored items (see refresh)
+    local tail = CreateFrame("Frame", nil, c)
+    tail:SetPoint("RIGHT", c, "RIGHT")
+    f.tail = tail
+    c = tail
+    y = 0
+
     -- sync
     h = UI.Heading(c, L.SYNC); at(h); y = y + 26
     f.syncState = W.Text(c, 12, "text"); at(f.syncState); y = y + 22
@@ -293,8 +353,8 @@ local function build(f)
     f.delete = W.Button(c, L.DELETE_ROSTER, 150, function()
         UI.Confirm(L.CONFIRM_DELETE, function() Store.Author("ROSTER_DELETE") end)
     end, "danger"); at(f.delete); y = y + 40
-    lower:SetHeight(y)
-    f.lowerHeight = y
+    tail:SetHeight(y)
+    f.tailHeight = y
 end
 
 local function refresh(f)
@@ -360,21 +420,41 @@ local function refresh(f)
 
     local reqs = Q.PendingRequests(S)
     f.noRequests:SetShown(#reqs == 0)
-    local lowerTop = f.requestsTop + math.max(1, math.min(#reqs, #f.requests)) * 28 + 12
+    local lowerTop = f.requestsTop + math.max(1, math.min(#reqs, #f.requests)) * REQUEST_H + 12
     f.lower:ClearAllPoints()
     f.lower:SetPoint("TOPLEFT", f.scroll.content, "TOPLEFT", 0, -lowerTop)
     f.lower:SetPoint("RIGHT", f.scroll.content, "RIGHT")
-    f.scroll:SetContentHeight(lowerTop + f.lowerHeight)
+    local ignored = Q.IgnoredItems(S) -- REQ-UI-30
+    f.noIgnored:SetShown(#ignored == 0)
+    f.ignoreAdd:SetEnabled(staff and ready)
+    for i, item in ipairs(ignored) do
+        local row = ignoredRow(f, i)
+        row:Show()
+        row.icon:SetItem(item)
+        row.name:SetText(W.ItemLink(item))
+        row.back.item = item
+        row.back:SetEnabled(staff and ready)
+    end
+    for i = #ignored + 1, #f.ignored do f.ignored[i]:Hide() end
+    local tailTop = f.ignoredTop + math.max(1, #ignored) * IGNORED_H + 12
+    f.tail:ClearAllPoints()
+    f.tail:SetPoint("TOPLEFT", f.lower, "TOPLEFT", 0, -tailTop)
+    f.tail:SetPoint("RIGHT", f.lower, "RIGHT")
+    f.lower:SetHeight(tailTop + f.tailHeight)
+    f.scroll:SetContentHeight(lowerTop + tailTop + f.tailHeight)
     for i, row in ipairs(f.requests) do
         local r = reqs[i]
         row:SetShown(r ~= nil)
         if r then
             row.text:SetText(UI.PlayerText(S, r.player, true) .. ": " .. W.ItemLink(r.item))
+            local gone = Q.Dropped(S, r.item) -- REQ-BIS-17: can only be declined or cancelled
+            row.reason = r.why
+            row.why:SetText((gone and Theme.Color("warn", L.DROPPED_NO_REMOVAL) .. "  ·  " or "") .. (r.why or L.NO_REASON))
             -- own request: cancel it (REQ-BIS-13); nobody approves their own (REQ-BIS-07)
             local own = r.player == Env.Me()
             row.approve.req, row.approve.own = r.id, own
             row.approve.text:SetText(own and L.CANCEL_REQUEST_SHORT or L.APPROVE)
-            row.approve:SetEnabled(ready and (own or staff))
+            row.approve:SetEnabled(ready and (own or (staff and not gone)))
             row.decline.req = r.id
             row.decline:SetShown(staff and not own)
             row.decline:SetEnabled(ready)

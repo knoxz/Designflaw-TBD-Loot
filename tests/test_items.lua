@@ -277,3 +277,111 @@ T.add("REQ-ITEM-24", "the second party sees that a trade is recorded", function(
     T.eq(Q.TradeKnown(w:state(), d, "Bert Beta", w.t + 60), false, "an earlier trade")
     T.eq(Q.TradeKnown(w:state(), { p1 = "Anna Alpha", p2 = "Bert Beta", i1 = { 11 }, i2 = {} }, "Bert Beta", w.t), false)
 end)
+
+T.add("REQ-ITEM-25", "items outside the prio: unlisted ones and further copies, with the time received", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ A })
+    local function others(p)
+        local out = {}
+        for i, e in ipairs(Q.OtherItems(w:state(), p)) do out[i] = e.item end
+        return out
+    end
+    local start = w.t
+    w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 5, player = A, seq = 1 }) -- on the list: prio
+    T.same(others(A), {})
+    w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 5, player = A, seq = 2 }) -- a second one isn't
+    local e7 = w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 7, player = A, seq = 1 })
+    T.same(others(A), { 7, 5 }, "newest first")
+    T.eq(Q.OtherItems(w:state(), A)[1].t, e7.t)
+    T.eq(Q.ReceivedCount(w:state(), A), 1, "the received count is unchanged")
+    -- a trade moves it and sets the time
+    local tr = w:ev(A, "TRADE", { p1 = A, p2 = B, i1 = { 7 }, i2 = {} }, w.t + 600)
+    T.same(others(A), { 5 }); T.same(others(B), { 7 })
+    T.eq(Q.OtherItems(w:state(), B)[1].t, tr.t)
+    -- held and disenchanted copies count for nobody
+    w:ev(O, "LOOT_ASSIGN", { raid = rid, item = 8, player = O, seq = 1, hold = true })
+    w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 9, player = C, seq = 1 })
+    w:ev(O, "DISENCHANT", { raid = rid, item = 9, player = C })
+    T.same(others(O), {}); T.same(others(C), {})
+    -- added afterwards: the raid's start
+    w:ev(O, "RAID_CLOSE", { raid = rid })
+    w:ev(O, "LOOT_ADD", { raid = rid, item = 11, player = C }, w.t + ns.DAY)
+    T.eq(Q.OtherItems(w:state(), C)[1].t, start)
+    -- a deleted raid doesn't count, a new phase starts again
+    w:ev(O, "RAID_DELETE", { raid = rid })
+    T.same(others(B), {})
+    w:ev(O, "RAID_RESTORE", { raid = rid })
+    T.same(others(B), { 7 })
+    w:ev(O, "PHASE_START", {})
+    T.same(others(B), {})
+end)
+
+T.add("REQ-ITEM-25", "loot a collecting officer still hands out is not theirs", function()
+    local O = T.OFFICER
+    local w = T.World()
+    T.Roster(w)
+    local r = w:ev(O, "RAID_START", { mode = "collect" })
+    local rid = Id(r.a, r.n)
+    w:ev(O, "LOOT_RECEIVE", { raid = rid, item = 7, player = O, seq = 1 })
+    T.eq(#Q.OtherItems(w:state(), O), 0)
+    w:ev(O, "LOOT_FIX", { key = ns.Replay.CopyKey(rid, 7, O, 1), player = O }) -- "Keep"
+    T.eq(#Q.OtherItems(w:state(), O), 1)
+end)
+
+T.add("REQ-ITEM-26 REQ-ITEM-27 REQ-ITEM-28", "officers ignore, remove and add items outside the prio", function()
+    local O = T.OFFICER
+    local w, rid = heldWorld({ A })
+    local function others(p)
+        local out, off = {}, {}
+        local a, b = Q.OtherItems(w:state(), p)
+        for i, e in ipairs(a) do out[i] = e.item end
+        for i, e in ipairs(b) do off[i] = e.item end
+        return out, off
+    end
+    local function key(item, p) return ns.Replay.CopyKey(rid, item, p, 1) end
+    for _, item in ipairs({ 5, 7, 8 }) do w:ev(O, "LOOT_RECEIVE", { raid = rid, item = item, player = A, seq = 1 }) end
+    T.same(others(A), { 8, 7 })
+    -- ignore: for everyone, not for the received count, undone by the latest event
+    T.eq(w:verdict(w:ev(A, "OTHER_IGNORE", { item = 7, ignored = true })).reason, "officer only")
+    T.eq(w:verdict(w:ev(O, "OTHER_IGNORE", { item = 7 })).invalid, true)
+    w:ev(O, "OTHER_IGNORE", { item = 7, ignored = true })
+    w:ev(O, "OTHER_IGNORE", { item = 5, ignored = true })
+    T.same(others(A), { 8 })
+    T.same(Q.IgnoredItems(w:state()), { 5, 7 })
+    T.eq(Q.ReceivedCount(w:state(), A), 1)
+    T.eq(w:verdict(w:ev(O, "OTHER_ADD", { player = B, item = 7 })).reason, "item ignored")
+    w:ev(O, "OTHER_IGNORE", { item = 7, ignored = false })
+    T.same(others(A), { 8, 7 })
+    -- remove one entry and put it back
+    T.eq(w:verdict(w:ev(A, "OTHER_REMOVE", { key = key(8, A), player = A, removed = true })).reason, "officer only")
+    T.eq(w:verdict(w:ev(O, "OTHER_REMOVE", { key = "nope", player = A, removed = true })).reason, "unknown item copy")
+    T.eq(w:verdict(w:ev(O, "OTHER_REMOVE", { key = key(8, A), player = B, removed = true })).reason, "not this player's item")
+    w:ev(O, "OTHER_REMOVE", { key = key(8, A), player = A, removed = true })
+    local on, off = others(A)
+    T.same(on, { 7 }); T.same(off, { 8 })
+    T.eq(#Q.Holdings(w:state(), A), 3, "the loot itself stays")
+    w:ev(O, "OTHER_REMOVE", { key = key(8, A), player = A, removed = false })
+    T.same(others(A), { 8, 7 })
+    -- a removed item that is traded counts for the new owner
+    w:ev(O, "OTHER_REMOVE", { key = key(8, A), player = A, removed = true })
+    w:ev(A, "TRADE", { p1 = A, p2 = B, i1 = { 8 }, i2 = {} })
+    T.same(others(B), { 8 })
+    -- add by hand, also an item on the list; no received count
+    T.eq(w:verdict(w:ev(A, "OTHER_ADD", { player = C, item = 9 })).reason, "officer only")
+    local e = w:ev(O, "OTHER_ADD", { player = C, item = 9 })
+    T.eq(Q.OtherItems(w:state(), C)[1].by, O)
+    T.eq(Q.OtherItems(w:state(), C)[1].t, e.t)
+    w:ev(O, "OTHER_REMOVE", { key = ns.Log.IdOf(e), player = C, removed = true })
+    on, off = others(C)
+    T.same(on, {}); T.same(off, { 9 })
+    w:ev(O, "OTHER_ADD", { player = A, item = 5 }) -- ignored above
+    w:ev(O, "OTHER_IGNORE", { item = 5, ignored = false })
+    w:ev(O, "OTHER_ADD", { player = A, item = 5 })
+    T.same(others(A), { 5, 7 })
+    T.eq(Q.ReceivedCount(w:state(), A), 1)
+    -- a new phase clears the entries but keeps the ignored items
+    w:ev(O, "OTHER_IGNORE", { item = 7, ignored = true })
+    w:ev(O, "RAID_CLOSE", { raid = rid })
+    w:ev(O, "PHASE_START", {})
+    T.same(others(A), {}); T.same(Q.IgnoredItems(w:state()), { 7 })
+end)

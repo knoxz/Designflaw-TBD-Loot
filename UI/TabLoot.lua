@@ -1,15 +1,15 @@
 -- Loot tab (REQ-UI-04, REQ-LOOT-21): prio for an item, roll-offs with roll requests, master loot.
 -- Roll-offs and announcements only while a raid runs (specs/loot.md); otherwise a prio lookup.
 local _, ns = ...
-local Theme, W, Env, Store, Q, L, UI, LR = ns.Theme, ns.W, ns.Env, ns.Store, ns.Query, ns.L, ns.UI, ns.LootRules
+local Theme, W, Env, Store, Q, L, UI, LR = ns.Theme, ns.W, ns.Env, ns.View, ns.Query, ns.L, ns.UI, ns.LootRules -- Store: the view (REQ-UI-31)
 
 local view = { item = nil, slot = nil, copy = nil, ro = nil, owed = {} } -- copy: a held copy picked from the strip (REQ-LOOT-26)
 local conflict -- armor class conflict of the shown item, or nil (REQ-UI-25)
 
 local COLS = {
-    { key = "COL_PRIO", x = 6 }, { key = "COL_PLAYER", x = 52 }, { key = "COL_ATTENDANCE", x = 230 },
-    { key = "COL_TIER", x = 320 }, { key = "COL_RECEIVED", x = 362 }, { key = "COL_PENALTY", x = 430 },
-    { key = "COL_ROLL", x = 462 },
+    { key = "COL_PRIO", x = 6 }, { key = "COL_PLAYER", x = 44 }, { key = "COL_ATTENDANCE", x = 206 },
+    { key = "COL_TIER", x = 288 }, { key = "COL_RECEIVED", x = 328 }, { key = "COL_OTHER", x = 390 }, -- REQ-UI-28
+    { key = "COL_PENALTY", x = 436 }, { key = "COL_ROLL", x = 464 },
 }
 
 -- Open the tab on an item (from the loot panel, REQ-LOOT-20).
@@ -22,10 +22,11 @@ end
 -- The prio decision to show: for all copies there are to hand out (REQ-LOOT-60), one without a raid.
 local function decision(plan)
     if not view.item then return nil end
-    return LR.Decide(Store.State(), view.item, ns.Loot.Present(), Env.Now(), plan and plan.copies)
+    return LR.Decide(Store.State(), view.item, Store.Present(), Env.Now(), plan and plan.copies)
 end
 
-local function active() return Store.State().activeRaid ~= nil end
+-- While viewing, the tab is only a prio lookup over the whole roster (REQ-UI-31).
+local function active() return not Store.Viewing() and Store.State().activeRaid ~= nil end
 
 -- The copy picked from the strip while I still hold it to hand out, else the next one of that item (the picked one
 -- may have been traded already).
@@ -84,7 +85,7 @@ local function holdFor(player)
 end
 
 local function announce()
-    local r = view.item and ns.Prio.ForItem(Store.State(), view.item, ns.Loot.Present(), Env.Now())
+    local r = view.item and ns.Prio.ForItem(Store.State(), view.item, Store.Present(), Env.Now())
     if not r then return end
     local link = Env.ChatLink(view.item)
     if r.roll then
@@ -116,7 +117,7 @@ local function rows(d, ro)
     end
     local listed = {}
     if d.kind == "prio" then
-        local r = ns.Prio.ForItem(Store.State(), d.item, ns.Loot.Present(), Env.Now())
+        local r = ns.Prio.ForItem(Store.State(), d.item, Store.Present(), Env.Now())
         for _, c in ipairs(r.candidates) do
             local e = ro and ro.rolls[c.player]
             c.roll, c.os, c.winner = e and e.r, e and e.os, winners[c.player]
@@ -206,6 +207,9 @@ local function build(f)
             t:SetPoint("LEFT", c.x, 0)
             row.cells[i] = t
         end
+        row.cells[2]:SetWidth(158) -- up to the attendance column
+        row.other = ns.OtherItems.Button(row, 40) -- REQ-UI-29
+        row.other:SetPoint("LEFT", COLS[6].x, 0)
         row.armor = W.Text(row, 10, "dim") -- REQ-UI-25: second line under the name
         row.armor:SetPoint("LEFT", COLS[2].x, -7)
         row.give = W.Button(row, L.GIVE, 70, function(self)
@@ -223,7 +227,7 @@ local function build(f)
         row.give:SetHeight(20)
         row.win = UI.WinnerButton(row) -- REQ-LOOT-66
         row.win:SetPoint("RIGHT", row.give, "LEFT", -4, 0)
-        row:HookScript("OnEnter", function(self) if self.info and self.info.tier then UI.PrioTooltip(self, self.info) end end)
+        row:HookScript("OnEnter", function(self) if self.info and not self.info.ignored then UI.PrioTooltip(self, self.info) end end)
         row:HookScript("OnLeave", function() GameTooltip:Hide() end)
     end, function(row, c)
         row.info = c
@@ -233,16 +237,17 @@ local function build(f)
         row.cells[2]:ClearAllPoints()
         row.cells[2]:SetPoint("LEFT", COLS[2].x, mark and 6 or 0)
         if c.ignored then
-            for i = 1, 6 do row.cells[i]:SetText("") end
+            for i = 1, 7 do row.cells[i]:SetText("") end
             row.cells[2]:SetText(Theme.Color("dim", c.player)) -- ignored rolls stay dimmed
-            row.cells[7]:SetText(Theme.Color("dim", ("%d (1-%s) %s"):format(c.roll or 0, tostring(c.range),
+            row.cells[8]:SetText(Theme.Color("dim", ("%d (1-%s) %s"):format(c.roll or 0, tostring(c.range),
                 L[REASONS[c.ignored] or "RO_IGNORED_RANGE"])))
-            row.cells[7]:SetWidth(200) -- no buttons on this line
+            row.cells[8]:SetWidth(200) -- no buttons on this line
+            row.other:SetPlayer(nil)
             row.give:Hide()
             row.win:Hide()
             return
         end
-        row.cells[7]:SetWidth(108) -- left of the buttons
+        row.cells[8]:SetWidth(106) -- left of the buttons
         local tieMark = (c.tied or c.tie and not c.winner) and Theme.Color("warn", " (" .. L.TIE .. ")") or ""
         local winMark = c.winner and Theme.Color("good", " « " .. L.RO_WINNER_MARK)
             or (c.out and Theme.Color("dim", " " .. L.RO_OUT)) or ""
@@ -251,9 +256,10 @@ local function build(f)
         row.cells[3]:SetText(c.pct and UI.AttendanceText(c) or "")
         row.cells[4]:SetText(c.tier or "")
         row.cells[5]:SetText(c.received or "")
-        row.cells[6]:SetText(c.penalty and (c.penalty > 0 and ("+" .. c.penalty) or "0") or "")
+        row.other:SetPlayer(c.player)
+        row.cells[7]:SetText(c.penalty and (c.penalty > 0 and ("+" .. c.penalty) or "0") or "")
         local roll = c.roll and Theme.Color(c.winner and "good" or "title", c.roll .. (c.os and " OS" or "")) or ""
-        row.cells[7]:SetText(roll .. winMark)
+        row.cells[8]:SetText(roll .. winMark)
         row.give.player = c.player
         row.give.trade = view.slot == nil and view.owed[c.player] == true
         row.give:SetLabel(row.give.trade and L.TRADE or L.GIVE)
@@ -342,6 +348,7 @@ end
 -- Loot window slots; else the copies I hold for a roll-off (REQ-LOOT-26) and, in collect mode, the items I
 -- hold from the running raid (REQ-UI-04).
 local function slotItems()
+    if Store.Viewing() then return {}, "" end
     if #ns.Loot.slots > 0 then return ns.Loot.slots, L.LOOT_WINDOW end
     local S = Store.State()
     local me = Env.Me()
@@ -377,9 +384,11 @@ local function refresh(f)
     end
     f.slotsLabel:SetText(label)
     local S = Store.State()
-    local plan = view.item and ns.RollOff.Plan(view.item) or nil
+    local viewing = Store.Viewing()
+    local plan = not viewing and view.item and ns.RollOff.Plan(view.item) or nil
     local d = decision(plan)
-    local ro = view.item and ns.RollOff.For(view.item)
+    local ro = not viewing and view.item and ns.RollOff.For(view.item)
+    ro = ro or nil
     local running = ro ~= nil and ns.RollOff.current == ro
     local staff = Store.IsStaff()
     view.ro, view.owed = ro, {}
@@ -400,7 +409,7 @@ local function refresh(f)
     f.cancel:SetShown(running and ro.by == Env.Me())
     f.keep:SetShown(keepCopy() ~= nil and staff and not running)
     f.keep:SetEnabled(Store.ready)
-    local owed = not running and owedFor()
+    local owed = not running and not viewing and owedFor()
     local raidNow = S.activeRaid and S.raids[S.activeRaid]
     local mine = myCopy()
     f.disenchant:SetShown(staff and not running and not owed and raidNow ~= nil and raidNow.de ~= nil
@@ -432,7 +441,7 @@ local function refresh(f)
         f.info:SetText("")
     end
     -- REQ-UI-25: the warning sits between the info line and the table; without one the table keeps its place
-    conflict = d and ns.Loot.ArmorConflict(view.item, handout(plan)) or nil
+    conflict = d and not viewing and ns.Loot.ArmorConflict(view.item, handout(plan)) or nil
     local top = 130
     f.armor:SetShown(conflict ~= nil)
     if conflict then
@@ -446,7 +455,7 @@ local function refresh(f)
     f.header:SetPoint("TOPLEFT", 0, -top)
     f.header:SetPoint("TOPRIGHT", 0, -top)
     local wrong = {}
-    local raid = S.activeRaid and S.raids[S.activeRaid]
+    local raid = active() and S.raids[S.activeRaid]
     for _, w in ipairs(raid and raid.wrongNeeds or {}) do
         wrong[#wrong + 1] = L.WRONG_NEED_SHORT:format(UI.Name(w.player), W.ItemLink(w.item))
     end

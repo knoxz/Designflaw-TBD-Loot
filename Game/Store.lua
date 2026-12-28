@@ -1,5 +1,5 @@
 -- SavedVariables, the guild's log, the replayed state and authoring of local events.
--- TBDLootDB = { version, guilds = { [guild] = { log = {events, forks, tampered}, runtime = { seq, outsider, streams = { [author] = token } } } }, dev = {...}, ui = {...}, classes = { [name] = "DRUID" } }
+-- TBDLootDB = { version, guilds = { [guild] = { log = {events, forks, tampered}, runtime = { seq, outsider, streams = { [author] = token } } } }, dev = {...}, ui = {...}, classes = { [name] = "DRUID" }, chars = { [name] = time last played } }
 local _, ns = ...
 local Env = ns.Env
 
@@ -18,6 +18,15 @@ function Store.Init()
     db.ui = db.ui or {}
     db.classes = db.classes or {} -- REQ-UI-19: name -> class file, account-wide, not synced
     ns.Env.UseClassCache(db.classes)
+    db.chars = db.chars or {} -- REQ-SYNC-23: this account's characters, not synced
+    for _, g in pairs(db.guilds) do -- whoever wrote events here is one of them
+        for name in pairs(g.runtime and g.runtime.streams or {}) do db.chars[name] = db.chars[name] or 0 end
+    end
+end
+
+function Store.NoteCharacter()
+    local me = Env.Me()
+    if db and me then db.chars[me] = Env.Now() end
 end
 
 function Store.DB() return db end
@@ -185,6 +194,11 @@ function Store.IsOutsider()
     return ns.SyncLogic.IsOutsider(Store.State(), Env.Me())
 end
 
+-- REQ-SYNC-23: the own character through whom this outsider may view the roster, or nil.
+function Store.Viewer()
+    return ns.SyncLogic.Viewer(Store.State(), Env.Me(), db and db.chars)
+end
+
 -- REQ-SYNC-14
 function Store.MayCreateRoster()
     if not log then return false end
@@ -198,9 +212,11 @@ Env.On("TBD_STATE", function()
     end
 end)
 
--- REQ-SYNC-13: an outsider keeps no roster data in SavedVariables (written right after PLAYER_LOGOUT).
+-- REQ-SYNC-13: an outsider keeps no roster data in SavedVariables (written right after PLAYER_LOGOUT), unless another
+-- character of the account is an insider: the saved data is theirs too (REQ-SYNC-23).
 Env.On("PLAYER_LOGOUT", function()
-    if not (guildDB and log) or not Store.IsOutsider() then return end
+    Store.NoteCharacter()
+    if not (guildDB and log) or not Store.IsOutsider() or Store.Viewer() then return end
     wipe(guildDB.log)
     guildDB.runtime.streams = nil -- its numbers are gone with the log (REQ-LOG-18)
     guildDB.runtime.outsider = true

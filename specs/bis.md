@@ -15,5 +15,8 @@
 | REQ-BIS-09 | `BIS_ADD` while a raid runs (in log order) is denied. The lock ends with `RAID_CLOSE`. | T |
 | REQ-BIS-10 | A new phase empties all lists; pending requests lapse. | T |
 | REQ-BIS-11 | The UI loads item data asynchronously (`Item:CreateFromItemID(id):ContinueOnItemLoad`), so uncached items work. | G |
+| REQ-BIS-16 | A removal request carries a **reason** (`why`, user, 2026-12-28): 1-400 bytes, not only spaces, no control characters and no pipe character (so it can't hold links or colour codes). A malformed one is invalid. A request without `why` (older addon) counts only until the log holds a member's first request with a reason; after that it is denied ("reason missing"). The UI asks for the reason, at most 100 letters, and "Yes" stays disabled while it is empty. | T |
+| REQ-BIS-17 | An item that has **dropped** can't be removed (user, 2026-12-28): `BIS_REMOVE_REQ` is denied ("item dropped"), and so is `BIS_REMOVE_OK` for a request made before the drop, which stays pending until it is declined or cancelled. Dropped = a copy of the item exists from a raid of the current phase, whoever got it and whether or not anyone listed it. Not counted: copies of a deleted raid, and copies corrected to "nobody" (REQ-ITEM-17). **Assumption:** drops of earlier phases don't count, because a new phase empties all lists. | T |
+| REQ-BIS-18 | REQ-BIS-17 is not applied to requests without a reason (older addon) in the replay, so removals approved before the rule stay valid. The UI still offers no "Approve" for them once the item has dropped. | T |
 | REQ-BIS-12 | A list can't be changed without a roster. | T |
 | REQ-BIS-15 | Only roster members may `BIS_ADD` or `BIS_REMOVE_REQ` (REQ-ROLE-11); others are denied with "not on roster". | T |

@@ -10,7 +10,7 @@ local Panel = {}
 ns.LootPanel = Panel
 
 local ITEMS, LINES = 8, 6 -- blocks, and candidate lines per block (the last one may be "+n more")
-local WIDTH, PAD = 440, 10
+local WIDTH, PAD = 490, 10
 local HEAD_H, LINE_H, GAP = 38, 20, 8
 local frame
 
@@ -63,6 +63,8 @@ local function buildLine(r)
     l.roll = W.Text(l, 12, "text")
     l.roll:SetPoint("LEFT", 198, 0)
     l.roll:SetWidth(84)
+    l.other = ns.OtherItems.Button(l, 60, 11) -- REQ-UI-28, -29
+    l.other:SetPoint("LEFT", 288, 0)
     l.give = W.Button(l, L.GIVE, 56, give)
     l.give:SetPoint("RIGHT", 0, 0)
     l.give:SetHeight(18)
@@ -70,7 +72,7 @@ local function buildLine(r)
     l.win = ns.UI.WinnerButton(l) -- REQ-LOOT-66
     l.win:SetPoint("RIGHT", l.give, "LEFT", -4, 0)
     l:SetScript("OnEnter", function(self)
-        if self.cand and self.cand.tier then ns.UI.PrioTooltip(self, self.cand) end
+        if self.cand then ns.UI.PrioTooltip(self, self.cand) end
     end)
     l:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return l
@@ -283,6 +285,7 @@ local function fillLine(l, c, d, canGive, ro)
     if c.winner then roll = roll .. Theme.Color("good", " « " .. L.RO_WINNER_MARK) end
     if c.out then roll = roll .. Theme.Color("dim", " " .. L.RO_OUT) end
     l.roll:SetText(roll)
+    l.other:SetPlayer(c.player, L.PANEL_OTHER)
     l.win:SetRoll(ro, c.player)
     l.give:Show()
     l.give:SetEnabled(canGive)
@@ -295,6 +298,7 @@ local function textLine(l, text)
     l.prio:SetText("")
     l.name:SetText(Theme.Color("dim", text))
     l.roll:SetText("")
+    l.other:SetPlayer(nil)
     l.give:Hide()
     l.win:Hide()
 end
