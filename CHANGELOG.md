@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.0 (2026-12-28)
+
+- Asking for an item to be removed from your BiS list now needs a reason. Officers see it in the Manage tab before they
+  decide, and it stays in the Log.
+- Once an item has dropped in a raid of the current phase, it can't be removed from any BiS list any more, no matter
+  who got it. Removals approved before this update stay valid.
+- New column "Other" in the Roster and Loot tabs, also shown in the loot panel: how many items a player received this
+  phase outside the prio. Hover the player to see the items and when they got them. The number is for information only
+  and never changes the prio.
+- Click the "Other" number for the full list. Officers can remove single entries there, add missing items, and ignore an
+  item for all players, for example crafting materials. Everything can be undone.
+- The Manage tab has a new section "Ignored items" to add items to that list or count them again.
+- Twinks can look at the roster: on a character who isn't on the roster, the addon shows the roster of your other
+  character as "View only", also in another guild or without a guild. Log in once with your main on this version first.
+- Logging in with a twink no longer deletes your main's saved roster data.
+- **Everyone should update**, officers above all: older versions don't know the new rules for removals and the changes
+  to "Other" items, so they can show different BiS lists. Restart the game after updating, `/reload` is not enough.
+
 ## 1.6.0 (2026-12-28)
 
 - **Everyone must update.** Players on 1.5.1 or older no longer receive changes from updated players: no raid starts,
